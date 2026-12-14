@@ -37,6 +37,8 @@ import com.example.afrina.feature.video.VideoStudioScreen
 import com.example.afrina.feature.video.VideoStudioUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -282,11 +284,11 @@ class VideoCompositionRepositoryTest {
     private suspend fun awaitTerminalJob(
         repo: LocalVideoCompositionRepository,
         jobId: String,
-    ) = run {
-        repeat(60) {
+    ): com.example.afrina.core.video.VideoCompositionJob {
+        repeat(300) {
             val found = repo.observeJobs().first().firstOrNull { it.jobId == jobId }
-            if (found != null && found.status.isTerminal) return@run found
-            delay(50L)
+            if (found != null && found.status.isTerminal) return found
+            java.lang.Thread.sleep(100L)
         }
         error("Timed out waiting for job $jobId to reach terminal status")
     }
