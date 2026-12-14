@@ -649,7 +649,7 @@ class LocalCloudVideoGenerationRepository(
                         }
                     }
 
-                    val activeProviderJobId = providerJobId?.takeIf { it.isNotBlank() }
+                    val activeProviderJobId = providerJobId.takeIf { it.isNotBlank() }
                         ?: throw IllegalStateException("Missing provider operation ID after submission.")
 
                     // Step B: Poll operation until completion, failure, cancellation, or timeout

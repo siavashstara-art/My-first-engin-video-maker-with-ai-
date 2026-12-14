@@ -204,13 +204,13 @@ fun CompositionPreviewCard(
                     }
                     uiState.transitionType == VideoTransitionType.CROSS_FADE -> {
                         drawPreviewSlide(currentSlide, sample.slideIndex, sample.slideProgress, (1f - t).coerceIn(0f, 1f), 0f)
-                        drawPreviewSlide(nextSlide, sample.nextSlideIndex ?: (sample.slideIndex + 1), 0f, t.coerceIn(0f, 1f), 0f)
+                        drawPreviewSlide(nextSlide, sample.nextSlideIndex, 0f, t.coerceIn(0f, 1f), 0f)
                     }
                     uiState.transitionType == VideoTransitionType.SLIDE_LEFT -> {
                         val smooth = t * t * (3f - 2f * t)
                         val shift = size.width * smooth
                         drawPreviewSlide(currentSlide, sample.slideIndex, sample.slideProgress, 1f, -shift)
-                        drawPreviewSlide(nextSlide, sample.nextSlideIndex ?: (sample.slideIndex + 1), 0f, 1f, size.width - shift)
+                        drawPreviewSlide(nextSlide, sample.nextSlideIndex, 0f, 1f, size.width - shift)
                     }
                 }
             }
@@ -290,7 +290,7 @@ fun CompositionPreviewCard(
             )
         }
 
-        if (audioGain != null && uiState.audioDraft != null) {
+        if (audioGain != null) {
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
