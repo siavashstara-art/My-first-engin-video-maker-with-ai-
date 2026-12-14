@@ -394,3 +394,100 @@ interface InterventionFindingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: InterventionFindingEntity)
 }
+
+@Dao
+interface UapsClientGrantDao {
+    @Query("SELECT * FROM uaps_client_grants ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<UapsClientGrantEntity>>
+
+    @Query("SELECT * FROM uaps_client_grants ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<UapsClientGrantEntity>
+
+    @Query("SELECT * FROM uaps_client_grants WHERE clientId = :clientId ORDER BY createdAtEpochMs DESC")
+    suspend fun getForClient(clientId: String): List<UapsClientGrantEntity>
+
+    @Query("SELECT * FROM uaps_client_grants WHERE grantId = :grantId LIMIT 1")
+    suspend fun getById(grantId: String): UapsClientGrantEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(grant: UapsClientGrantEntity)
+}
+
+@Dao
+interface UapsAuditDao {
+    @Query("SELECT * FROM uaps_audit_entries ORDER BY timestampEpochMs DESC LIMIT 250")
+    fun observeRecent(): Flow<List<UapsAuditEntity>>
+
+    @Query("SELECT * FROM uaps_audit_entries ORDER BY timestampEpochMs DESC LIMIT 250")
+    suspend fun getRecentOrdered(): List<UapsAuditEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entry: UapsAuditEntity)
+}
+
+@Dao
+interface SocialAccountDao {
+    @Query("SELECT * FROM social_accounts ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<SocialAccountEntity>>
+
+    @Query("SELECT * FROM social_accounts ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<SocialAccountEntity>
+
+    @Query("SELECT * FROM social_accounts WHERE ownerTenantId = :tenantId ORDER BY createdAtEpochMs DESC")
+    suspend fun getForTenant(tenantId: String): List<SocialAccountEntity>
+
+    @Query("SELECT * FROM social_accounts WHERE accountId = :accountId LIMIT 1")
+    suspend fun getById(accountId: String): SocialAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(account: SocialAccountEntity)
+}
+
+@Dao
+interface SocialContentItemDao {
+    @Query("SELECT * FROM social_content_items ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<SocialContentItemEntity>>
+
+    @Query("SELECT * FROM social_content_items ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<SocialContentItemEntity>
+
+    @Query("SELECT * FROM social_content_items WHERE ownerTenantId = :tenantId ORDER BY createdAtEpochMs DESC")
+    suspend fun getForTenant(tenantId: String): List<SocialContentItemEntity>
+
+    @Query("SELECT * FROM social_content_items WHERE itemId = :itemId LIMIT 1")
+    suspend fun getById(itemId: String): SocialContentItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: SocialContentItemEntity)
+}
+
+@Dao
+interface FactoryMediaAssetDao {
+    @Query("SELECT * FROM factory_media_assets ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<FactoryMediaAssetEntity>>
+
+    @Query("SELECT * FROM factory_media_assets ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<FactoryMediaAssetEntity>
+
+    @Query("SELECT * FROM factory_media_assets WHERE assetId = :assetId LIMIT 1")
+    suspend fun getById(assetId: String): FactoryMediaAssetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(asset: FactoryMediaAssetEntity)
+}
+
+@Dao
+interface ContentFactoryJobDao {
+    @Query("SELECT * FROM factory_jobs ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<ContentFactoryJobEntity>>
+
+    @Query("SELECT * FROM factory_jobs ORDER BY createdAtEpochMs DESC")
+    suspend fun getAll(): List<ContentFactoryJobEntity>
+
+    @Query("SELECT * FROM factory_jobs WHERE jobId = :jobId LIMIT 1")
+    suspend fun getById(jobId: String): ContentFactoryJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(job: ContentFactoryJobEntity)
+}
+

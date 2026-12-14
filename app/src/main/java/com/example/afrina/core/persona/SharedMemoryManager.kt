@@ -199,6 +199,35 @@ class SharedMemoryManager {
         }
     }
 
+    @Synchronized
+    fun searchMemories(
+        query: String,
+        includeSensitiveOwnerData: Boolean = false,
+    ): List<SharedMemoryEntry> {
+        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val eligible = queryMemories(includeSensitiveOwnerData = includeSensitiveOwnerData)
+        if (tokens.isEmpty()) return eligible
+        return eligible.filter { item ->
+            val haystack = buildString {
+                append(item.contentSummary)
+                append(' ')
+                append(item.preferenceKey.orEmpty())
+                append(' ')
+                append(item.projectId.orEmpty())
+            }.lowercase()
+            tokens.any { token -> token in haystack }
+        }
+    }
+
+    @Synchronized
+    fun findPotentialContradictions(preferenceKey: String, newSummary: String): List<SharedMemoryEntry> =
+        entriesFlow.value.filter { item ->
+            item.preferenceKey != null &&
+                item.preferenceKey == preferenceKey &&
+                item.reviewStatus != MemoryReviewStatus.OWNER_DISPUTED &&
+                !item.contentSummary.equals(newSummary.trim(), ignoreCase = true)
+        }
+
     private fun replaceEntry(updated: SharedMemoryEntry) {
         entriesFlow.value = entriesFlow.value.map { if (it.id == updated.id) updated else it }
     }

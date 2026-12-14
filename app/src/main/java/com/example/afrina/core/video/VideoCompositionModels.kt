@@ -90,10 +90,20 @@ data class VideoImageItem(
     val overlayTag: String? = null,
 )
 
+data class VideoTrimSpec(
+    val clipId: String,
+    val sourceUriString: String,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long? = null,
+    val cutActive: Boolean = true,
+    val volume: Float = 1.0f,
+)
+
 data class VideoCompositionRequest(
     val jobId: String,
     val title: String = "AFRINA Local Export",
     val images: List<VideoImageItem>,
+    val videoClips: List<VideoTrimSpec> = emptyList(),
     val orientation: VideoOrientation = VideoOrientation.PORTRAIT_720P,
     val perImageDurationMs: Long = 3_000L,
     val fps: Int = 24,

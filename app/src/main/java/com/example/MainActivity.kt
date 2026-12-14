@@ -76,6 +76,12 @@ private class AfrinaViewModelFactory(
                 agentRepository = container.agentRepository,
                 pipelineRepository = container.pipelineRepository,
                 notificationRepository = container.notificationRepository,
+                founderExecutiveAssistant = container.founderExecutiveAssistant,
+                founderExecutionGateway = container.founderExecutionGateway,
+                voiceConversationRepository = container.voiceConversationRepository,
+                androidSpeechToTextEngine = container.androidSpeechToTextEngine,
+                androidTextToSpeechOutputPort = container.androidTextToSpeechOutputPort,
+                strategicGovernanceRepository = container.strategicGovernanceRepository,
             ) as T
 
             ProjectsViewModel::class.java -> ProjectsViewModel(
@@ -96,6 +102,10 @@ private class AfrinaViewModelFactory(
                 preferencesRepository = container.preferencesRepository,
                 vaultCryptoManager = container.vaultCryptoManager,
                 notificationRepository = container.notificationRepository,
+                founderExecutionGateway = container.founderExecutionGateway,
+                diagnosticsAdapter = container.diagnosticsAdapter,
+                founderExecutiveAssistant = container.founderExecutiveAssistant,
+                controlPlaneBackendClient = container.controlPlaneBackendClient,
             ) as T
 
             VideoStudioViewModel::class.java -> VideoStudioViewModel(

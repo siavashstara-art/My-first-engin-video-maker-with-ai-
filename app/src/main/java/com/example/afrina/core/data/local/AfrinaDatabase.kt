@@ -31,8 +31,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalDependencyRoadmapEntity::class,
         EngineeringCandidateEntity::class,
         InterventionFindingEntity::class,
+        UapsClientGrantEntity::class,
+        UapsAuditEntity::class,
+        SocialAccountEntity::class,
+        SocialContentItemEntity::class,
+        FactoryMediaAssetEntity::class,
+        ContentFactoryJobEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class AfrinaDatabase : RoomDatabase() {
@@ -57,6 +63,12 @@ abstract class AfrinaDatabase : RoomDatabase() {
     abstract fun externalDependencyRoadmapDao(): ExternalDependencyRoadmapDao
     abstract fun engineeringCandidateDao(): EngineeringCandidateDao
     abstract fun interventionFindingDao(): InterventionFindingDao
+    abstract fun uapsClientGrantDao(): UapsClientGrantDao
+    abstract fun uapsAuditDao(): UapsAuditDao
+    abstract fun socialAccountDao(): SocialAccountDao
+    abstract fun socialContentItemDao(): SocialContentItemDao
+    abstract fun factoryMediaAssetDao(): FactoryMediaAssetDao
+    abstract fun contentFactoryJobDao(): ContentFactoryJobDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -531,6 +543,166 @@ abstract class AfrinaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `uaps_client_grants` (
+                        `grantId` TEXT NOT NULL,
+                        `clientId` TEXT NOT NULL,
+                        `connectedAccountId` TEXT,
+                        `platform` TEXT,
+                        `projectId` TEXT,
+                        `resource` TEXT NOT NULL,
+                        `operation` TEXT NOT NULL,
+                        `scope` TEXT NOT NULL,
+                        `expiresAtEpochMs` INTEGER,
+                        `revoked` INTEGER NOT NULL,
+                        `grantedByFounderId` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `revokedAtEpochMs` INTEGER,
+                        PRIMARY KEY(`grantId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `uaps_audit_entries` (
+                        `auditId` TEXT NOT NULL,
+                        `actorId` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `targetSubject` TEXT NOT NULL,
+                        `platform` TEXT NOT NULL,
+                        `resource` TEXT NOT NULL,
+                        `operation` TEXT NOT NULL,
+                        `authorizationDecision` TEXT NOT NULL,
+                        `grantedScope` TEXT,
+                        `executionResult` TEXT NOT NULL,
+                        `projectId` TEXT,
+                        `correlationId` TEXT NOT NULL,
+                        `timestampEpochMs` INTEGER NOT NULL,
+                        `previousHashHex` TEXT NOT NULL,
+                        `entryHashHex` TEXT NOT NULL,
+                        PRIMARY KEY(`auditId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `social_accounts` (
+                        `accountId` TEXT NOT NULL,
+                        `ownerTenantId` TEXT NOT NULL,
+                        `platform` TEXT NOT NULL,
+                        `accountHandle` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `externalAccountId` TEXT NOT NULL,
+                        `vaultCredentialAlias` TEXT NOT NULL,
+                        `isProfessionalOrChannel` INTEGER NOT NULL,
+                        `grantedScopesCsv` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `tokenExpiresAtEpochMs` INTEGER,
+                        `projectId` TEXT,
+                        `lastVerifiedAtEpochMs` INTEGER,
+                        `lastError` TEXT,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`accountId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `social_content_items` (
+                        `itemId` TEXT NOT NULL,
+                        `ownerTenantId` TEXT NOT NULL,
+                        `platform` TEXT NOT NULL,
+                        `accountId` TEXT NOT NULL,
+                        `projectId` TEXT,
+                        `title` TEXT NOT NULL,
+                        `contentBrief` TEXT NOT NULL,
+                        `scriptText` TEXT NOT NULL,
+                        `captionText` TEXT NOT NULL,
+                        `hashtagsCsv` TEXT NOT NULL,
+                        `assetReferencesCsv` TEXT NOT NULL,
+                        `publishingMode` TEXT NOT NULL,
+                        `workflowStage` TEXT NOT NULL,
+                        `publishState` TEXT NOT NULL,
+                        `scheduledAtEpochMs` INTEGER,
+                        `approvedByFounderOrOwnerId` TEXT,
+                        `publishedExternalId` TEXT,
+                        `containerOrUploadId` TEXT,
+                        `lastError` TEXT,
+                        `metricsSummary` TEXT,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`itemId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `factory_media_assets` (
+                        `assetId` TEXT NOT NULL,
+                        `ownerTenantId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `mediaKind` TEXT NOT NULL,
+                        `sourceKind` TEXT NOT NULL,
+                        `originalSourceName` TEXT NOT NULL,
+                        `originalCreator` TEXT,
+                        `sourceUrlOrId` TEXT NOT NULL,
+                        `localOrStreamRef` TEXT,
+                        `durationMs` INTEGER,
+                        `licenseType` TEXT NOT NULL,
+                        `licenseEvidence` TEXT NOT NULL,
+                        `allowsCommercialUse` INTEGER NOT NULL,
+                        `allowsEditing` INTEGER NOT NULL,
+                        `allowsDerivativeWork` INTEGER NOT NULL,
+                        `allowsRedistribution` INTEGER NOT NULL,
+                        `allowsTranslationAndDubbing` INTEGER NOT NULL,
+                        `attributionRequired` INTEGER NOT NULL,
+                        `attributionText` TEXT,
+                        `licenseRestrictions` TEXT NOT NULL,
+                        `expiresAtEpochMs` INTEGER,
+                        `verificationStatus` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`assetId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `factory_jobs` (
+                        `jobId` TEXT NOT NULL,
+                        `ownerTenantId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `userPrompt` TEXT NOT NULL,
+                        `targetPlatform` TEXT NOT NULL,
+                        `deliverableType` TEXT NOT NULL,
+                        `productionMode` TEXT NOT NULL,
+                        `publishingMode` TEXT NOT NULL,
+                        `currentStage` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `scriptGenerationOrigin` TEXT NOT NULL,
+                        `selectedAssetIdsCsv` TEXT NOT NULL,
+                        `scriptSummaryText` TEXT,
+                        `subtitleSrt` TEXT,
+                        `attributionCreditsText` TEXT,
+                        `commercialSummaryFa` TEXT,
+                        `linkedVideoJobId` TEXT,
+                        `linkedImageJobIdsCsv` TEXT NOT NULL,
+                        `linkedSocialContentId` TEXT,
+                        `scheduledAtEpochMs` INTEGER,
+                        `approvedByActorId` TEXT,
+                        `errorMessage` TEXT,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`jobId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun build(context: Context, databaseName: String = "afrina_phase0.db"): AfrinaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -544,6 +716,7 @@ abstract class AfrinaDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                 .build()
     }

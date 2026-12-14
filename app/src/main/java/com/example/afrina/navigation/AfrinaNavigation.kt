@@ -282,6 +282,21 @@ fun AfrinaRootShell(
                                 onNavigateProjects = { navigateTo(AfrinaDestination.Projects) },
                                 onNavigateAgents = { navigateTo(AfrinaDestination.Agents) },
                                 onNavigatePipelines = { navigateTo(AfrinaDestination.Pipelines) },
+                                onMicPermissionResult = dashboardViewModel::onMicrophonePermissionChanged,
+                                onStartVoiceListening = dashboardViewModel::startVoiceListening,
+                                onStopAndSubmitVoice = dashboardViewModel::stopAndSubmitVoice,
+                                onInterruptSpeech = dashboardViewModel::interruptSpeech,
+                                onSubmitTextCommand = dashboardViewModel::submitTextCommand,
+                                onAskWhatNext = dashboardViewModel::askWhatNext,
+                                onConfigurePasscode = dashboardViewModel::configureAndUnlockFounder,
+                                onUnlockFounder = dashboardViewModel::unlockFounderSession,
+                                onRevokeSession = dashboardViewModel::revokeFounderSession,
+                                onResolveGatewayApproval = dashboardViewModel::resolveGatewayApproval,
+                                onResolveAgentApproval = dashboardViewModel::resolveAgentApproval,
+                                onActivateCandidate = dashboardViewModel::activateCandidateWithFounderGate,
+                                onRollbackCandidate = dashboardViewModel::rollbackCandidate,
+                                onCancelMission = dashboardViewModel::cancelActiveMission,
+                                onRefreshDiagnostics = dashboardViewModel::refreshAssistantAndDiagnostics,
                             )
                         }
                         composable(AfrinaDestination.Projects.route) {
@@ -468,6 +483,15 @@ fun AfrinaRootShell(
                                 onThemeSelected = settingsViewModel::setTheme,
                                 onSaveCredential = settingsViewModel::saveCredential,
                                 onClearCredential = settingsViewModel::clearCredential,
+                                onSaveGitHubToken = settingsViewModel::saveGitHubToken,
+                                onClearGitHubToken = settingsViewModel::clearGitHubToken,
+                                onConfigureFounderPasscode = settingsViewModel::configureFounderPasscode,
+                                onUnlockFounderSession = settingsViewModel::unlockFounderSession,
+                                onRevokeFounderSession = settingsViewModel::revokeFounderSession,
+                                onRefreshDiagnostics = settingsViewModel::refreshDiagnostics,
+                                onSaveBackendUrl = settingsViewModel::saveBackendUrl,
+                                onClearBackendUrl = settingsViewModel::clearBackendUrl,
+                                onTestBackendConnection = { settingsViewModel.testBackendConnection() },
                             )
                         }
                     }
