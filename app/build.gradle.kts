@@ -36,13 +36,10 @@ android {
       }
     }
     create("debugConfig") {
-      val dFile = file("${rootDir}/debug.keystore")
-      if (dFile.exists()) {
-        storeFile = dFile
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
-      }
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = "android"
     }
   }
 

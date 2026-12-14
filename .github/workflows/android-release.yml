@@ -50,6 +50,13 @@ jobs:
           echo "No release keystore secret found. Building with debug/fallback signing."
           echo "SIGNING_STATUS=NOT_CONFIGURED_DEBUG_FALLBACK" >> $GITHUB_ENV
 
+      - name: Ensure Debug Keystore Exists
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            echo "Generating debug.keystore for CI runner..."
+            keytool -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
       - name: Run Unit Tests (Robolectric & JVM)
         run: ./gradlew :app:testDebugUnitTest --continue
 
