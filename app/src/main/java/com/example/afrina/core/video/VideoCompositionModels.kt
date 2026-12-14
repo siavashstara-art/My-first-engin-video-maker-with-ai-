@@ -59,6 +59,8 @@ data class SubtitleStyle(
     val position: SubtitlePosition = SubtitlePosition.BOTTOM,
     val alignment: SubtitleTextAlignment = SubtitleTextAlignment.AUTO_BIDI,
     val roundedPill: Boolean = true,
+    val kineticCaptionsEnabled: Boolean = false,
+    val kineticHighlightColorArgb: Int = 0xFFD6B58A.toInt(),
 )
 
 data class TimedSubtitleCue(
@@ -84,6 +86,8 @@ data class AudioTrackSpec(
 data class VideoImageItem(
     val uriString: String,
     val caption: String = "",
+    val overlayPipUriString: String? = null,
+    val overlayTag: String? = null,
 )
 
 data class VideoCompositionRequest(
@@ -100,6 +104,8 @@ data class VideoCompositionRequest(
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val subtitleCues: List<TimedSubtitleCue> = emptyList(),
     val audioTrack: AudioTrackSpec? = null,
+    val beatSyncEnabled: Boolean = false,
+    val bpm: Int = 120,
 )
 
 data class ValidatedImageMetadata(
@@ -108,6 +114,8 @@ data class ValidatedImageMetadata(
     val width: Int,
     val height: Int,
     val caption: String,
+    val overlayPipUriString: String? = null,
+    val overlayTag: String? = null,
 )
 
 data class ValidatedAudioMetadata(

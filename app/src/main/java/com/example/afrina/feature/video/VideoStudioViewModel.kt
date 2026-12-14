@@ -11,13 +11,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.afrina.core.domain.VideoCompositionRepository
 import com.example.afrina.core.video.AndroidImageDecoder
+import com.example.afrina.core.video.AudioBeatAnalyzer
 import com.example.afrina.core.video.AudioTrackSpec
 import com.example.afrina.core.video.FrameRenderMath
+import com.example.afrina.core.video.SmartBRollPlanner
 import com.example.afrina.core.video.StreamingAudioTranscoder
 import com.example.afrina.core.video.SubtitlePosition
 import com.example.afrina.core.video.SubtitleStyle
 import com.example.afrina.core.video.SubtitleTextAlignment
 import com.example.afrina.core.video.TimedSubtitleCue
+import com.example.afrina.core.video.ToneScriptGenerator
 import com.example.afrina.core.video.VideoCompositionJob
 import com.example.afrina.core.video.VideoCompositionRequest
 import com.example.afrina.core.video.VideoExportLimits
@@ -44,6 +47,9 @@ data class SelectedSlideDraft(
     val height: Int,
     val caption: String = "",
     val previewThumbnail: ImageBitmap? = null,
+    val overlayPipUriString: String? = null,
+    val overlayTag: String? = null,
+    val overlayPreviewThumbnail: ImageBitmap? = null,
 )
 
 data class SelectedAudioDraft(
@@ -72,6 +78,9 @@ data class VideoStudioUiState(
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val subtitleCues: List<TimedSubtitleCue> = emptyList(),
     val audioDraft: SelectedAudioDraft? = null,
+    val beatSyncEnabled: Boolean = false,
+    val bpm: Int = 120,
+    val toneDial: Float = 0.5f,
     val previewTimeMs: Long = 0L,
     val isPreviewPlaying: Boolean = false,
     val isSubmitting: Boolean = false,
@@ -158,6 +167,185 @@ class VideoStudioViewModel(
 
     fun setSubtitleBold(bold: Boolean) {
         draftState.update { it.copy(subtitleStyle = it.subtitleStyle.copy(bold = bold)) }
+    }
+
+    fun setKineticCaptionsEnabled(enabled: Boolean) {
+        draftState.update {
+            it.copy(subtitleStyle = it.subtitleStyle.copy(kineticCaptionsEnabled = enabled))
+        }
+    }
+
+    fun setKineticHighlightColor(colorArgb: Int) {
+        draftState.update {
+            it.copy(subtitleStyle = it.subtitleStyle.copy(kineticHighlightColorArgb = colorArgb))
+        }
+    }
+
+    fun setBeatSyncEnabled(enabled: Boolean) {
+        draftState.update { state ->
+            val nextDuration = if (enabled) {
+                FrameRenderMath.computeBeatSnappedDurationMs(state.perImageDurationMs, state.bpm)
+            } else {
+                state.perImageDurationMs
+            }
+            val newTotal = FrameRenderMath.computeTotalDurationMs(state.slides.size, nextDuration)
+            state.copy(
+                beatSyncEnabled = enabled,
+                perImageDurationMs = nextDuration,
+                previewTimeMs = state.previewTimeMs.coerceIn(0L, newTotal.coerceAtLeast(0L)),
+            )
+        }
+    }
+
+    fun setBpm(bpm: Int) {
+        val safeBpm = bpm.coerceIn(60, 180)
+        draftState.update { state ->
+            val nextDuration = if (state.beatSyncEnabled) {
+                FrameRenderMath.computeBeatSnappedDurationMs(state.perImageDurationMs, safeBpm)
+            } else {
+                state.perImageDurationMs
+            }
+            val newTotal = FrameRenderMath.computeTotalDurationMs(state.slides.size, nextDuration)
+            state.copy(
+                bpm = safeBpm,
+                perImageDurationMs = nextDuration,
+                previewTimeMs = state.previewTimeMs.coerceIn(0L, newTotal.coerceAtLeast(0L)),
+            )
+        }
+    }
+
+    fun snapDurationToBeat() {
+        draftState.update { state ->
+            val snapped = FrameRenderMath.computeBeatSnappedDurationMs(state.perImageDurationMs, state.bpm)
+            val newTotal = FrameRenderMath.computeTotalDurationMs(state.slides.size, snapped)
+            state.copy(
+                beatSyncEnabled = true,
+                perImageDurationMs = snapped,
+                previewTimeMs = state.previewTimeMs.coerceIn(0L, newTotal.coerceAtLeast(0L)),
+            )
+        }
+    }
+
+    fun setToneDial(dial: Float) {
+        draftState.update { it.copy(toneDial = dial.coerceIn(0f, 1f)) }
+    }
+
+    fun applyToneScript(isFa: Boolean) {
+        draftState.update { state ->
+            if (state.slides.isEmpty()) {
+                return@update state.copy(
+                    feedbackMessage = if (isFa) {
+                        "ابتدا حداقل یک تصویر برای تولید سناریو و زیرنویس انتخاب کنید."
+                    } else {
+                        "Select at least one image before applying a script tone."
+                    }
+                )
+            }
+            val plan = ToneScriptGenerator.generate(
+                projectTitle = state.projectTitle,
+                slideCount = state.slides.size,
+                toneDial = state.toneDial,
+                isFa = isFa,
+                perSlideDurationMs = state.perImageDurationMs,
+                bpm = state.bpm,
+                beatSyncEnabled = state.beatSyncEnabled,
+            )
+            val updatedSlides = state.slides.mapIndexed { idx, slide ->
+                slide.copy(
+                    caption = plan.slideCaptions.getOrElse(idx) { slide.caption },
+                    overlayTag = plan.bRollTags.getOrElse(idx) { slide.overlayTag },
+                )
+            }
+            state.copy(
+                slides = updatedSlides,
+                globalCaption = plan.globalCaption,
+                subtitleCues = plan.timedCues,
+                subtitleStyle = state.subtitleStyle.copy(kineticCaptionsEnabled = true),
+                feedbackMessage = if (isFa) {
+                    "سناریو، زیرنویس کلمه‌ای و برچسب B-Roll بر اساس لحن تنظیم شد."
+                } else {
+                    "Script, kinetic cues, and B-Roll tags generated for selected tone."
+                },
+            )
+        }
+    }
+
+    fun autoMatchSmartBRoll(isFa: Boolean) {
+        draftState.update { state ->
+            if (state.slides.isEmpty()) return@update state
+            val assignments = SmartBRollPlanner.computeAutoBRollAssignments(
+                items = state.slides,
+                uriSelector = { it.uriString },
+                existingPipSelector = { it.overlayPipUriString },
+                captionSelector = { it.caption },
+                projectTitle = state.projectTitle,
+                isFa = isFa,
+            )
+            val thumbByUri = state.slides.associate { it.uriString to it.previewThumbnail }
+            val updated = state.slides.mapIndexed { idx, slide ->
+                val (pipUri, tag) = assignments[idx]
+                slide.copy(
+                    overlayPipUriString = pipUri,
+                    overlayTag = tag,
+                    overlayPreviewThumbnail = pipUri?.let { thumbByUri[it] ?: slide.overlayPreviewThumbnail },
+                )
+            }
+            state.copy(
+                slides = updated,
+                feedbackMessage = if (isFa) {
+                    "تصاویر کمکی B-Roll و لایه تصویر-در-تصویر خودکار متصل شدند."
+                } else {
+                    "Smart B-Roll tags and PiP overlays paired across slides."
+                },
+            )
+        }
+    }
+
+    fun setSlideBRollOverlay(slideId: String, uri: Uri?) {
+        if (uri == null) {
+            draftState.update { state ->
+                state.copy(
+                    slides = state.slides.map { s ->
+                        if (s.id == slideId) s.copy(overlayPipUriString = null, overlayPreviewThumbnail = null) else s
+                    }
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    runCatching {
+                        appContext.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                    }
+                    val uriStr = uri.toString()
+                    AndroidImageDecoder.probeAndValidateImage(appContext, VideoImageItem(uriStr)).getOrThrow()
+                    val bmp = AndroidImageDecoder.decodeBoundedBitmap(
+                        context = appContext,
+                        uriString = uriStr,
+                        targetWidth = 240,
+                        targetHeight = 240,
+                    )
+                    uriStr to bmp.asImageBitmap()
+                }
+            }
+            loaded.onSuccess { (uriStr, thumb) ->
+                draftState.update { state ->
+                    state.copy(
+                        slides = state.slides.map { s ->
+                            if (s.id == slideId) {
+                                s.copy(overlayPipUriString = uriStr, overlayPreviewThumbnail = thumb)
+                            } else s
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                draftState.update { it.copy(feedbackMessage = err.message ?: "Unsupported B-Roll image.") }
+            }
+        }
     }
 
     fun addTimedCue(text: String, startMs: Long, endMs: Long) {
@@ -274,7 +462,7 @@ class VideoStudioViewModel(
 
     fun loadSelectedAudio(uri: Uri) {
         viewModelScope.launch {
-            val result: Result<SelectedAudioDraft> = withContext(Dispatchers.IO) {
+            val audioAndBpm: Result<Pair<SelectedAudioDraft, Int>> = withContext(Dispatchers.IO) {
                 runCatching {
                     runCatching {
                         appContext.contentResolver.takePersistableUriPermission(
@@ -286,6 +474,7 @@ class VideoStudioViewModel(
                     val probe = StreamingAudioTranscoder.inspectAudioMetadata(appContext, uriStr).getOrThrow()
                     val name = resolveDisplayName(uri) ?: "Audio Track"
                     val defaultEnd = probe.durationMs.takeIf { it > 0L } ?: 30_000L
+                    val detectedBpm = AudioBeatAnalyzer.estimateBpm(appContext, uriStr)
                     SelectedAudioDraft(
                         uriString = uriStr,
                         displayName = name,
@@ -295,12 +484,24 @@ class VideoStudioViewModel(
                         channelCount = probe.channelCount,
                         trimStartMs = 0L,
                         trimEndMs = defaultEnd,
-                    )
+                    ) to detectedBpm
                 }
             }
 
-            result.onSuccess { audio ->
-                draftState.update { it.copy(audioDraft = audio, feedbackMessage = null) }
+            audioAndBpm.onSuccess { (audio, detectedBpm) ->
+                draftState.update { state ->
+                    val nextDur = if (state.beatSyncEnabled) {
+                        FrameRenderMath.computeBeatSnappedDurationMs(state.perImageDurationMs, detectedBpm)
+                    } else {
+                        state.perImageDurationMs
+                    }
+                    state.copy(
+                        audioDraft = audio,
+                        bpm = detectedBpm,
+                        perImageDurationMs = nextDur,
+                        feedbackMessage = null,
+                    )
+                }
             }.onFailure { err ->
                 draftState.update {
                     it.copy(feedbackMessage = err.message ?: "Unsupported or unreadable audio file.")
@@ -393,7 +594,14 @@ class VideoStudioViewModel(
         val request = VideoCompositionRequest(
             jobId = "",
             title = current.projectTitle.ifBlank { "AFRINA Local Export" },
-            images = current.slides.map { VideoImageItem(uriString = it.uriString, caption = it.caption) },
+            images = current.slides.map {
+                VideoImageItem(
+                    uriString = it.uriString,
+                    caption = it.caption,
+                    overlayPipUriString = it.overlayPipUriString,
+                    overlayTag = it.overlayTag,
+                )
+            },
             orientation = current.orientation,
             perImageDurationMs = current.perImageDurationMs,
             fps = 24,
@@ -404,6 +612,8 @@ class VideoStudioViewModel(
             subtitleStyle = current.subtitleStyle,
             subtitleCues = current.subtitleCues,
             audioTrack = audioSpec,
+            beatSyncEnabled = current.beatSyncEnabled,
+            bpm = current.bpm,
         )
 
         viewModelScope.launch {

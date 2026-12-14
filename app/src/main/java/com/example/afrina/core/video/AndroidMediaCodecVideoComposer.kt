@@ -233,6 +233,8 @@ class AndroidMediaCodecVideoComposer(
         var currentBitmap: Bitmap? = null
         var nextSlideIndexLoaded = -1
         var nextBitmap: Bitmap? = null
+        var currentPipUriLoaded: String? = null
+        var currentPipBitmap: Bitmap? = null
 
         try {
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
@@ -317,6 +319,24 @@ class AndroidMediaCodecVideoComposer(
                     currentSlideIndex = sample.slideIndex
                 }
 
+                val desiredPipUri = plan.images[sample.slideIndex].overlayPipUriString
+                if (desiredPipUri != currentPipUriLoaded) {
+                    currentPipBitmap?.recycle()
+                    currentPipBitmap = if (desiredPipUri != null) {
+                        runCatching {
+                            AndroidImageDecoder.decodeBoundedBitmap(
+                                context = context,
+                                uriString = desiredPipUri,
+                                targetWidth = (width / 3).coerceAtLeast(240),
+                                targetHeight = (height / 3).coerceAtLeast(240),
+                            )
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    currentPipUriLoaded = desiredPipUri
+                }
+
                 val neededNext = sample.nextSlideIndex
                 if (neededNext != null && neededNext != nextSlideIndexLoaded) {
                     nextBitmap?.recycle()
@@ -330,12 +350,20 @@ class AndroidMediaCodecVideoComposer(
                 }
 
                 val frameTimeMs = (frameIdx * 1_000L) / fps
+                val slideStartMs = sample.slideIndex * plan.request.perImageDurationMs
                 val activeCaptions = FrameRenderMath.resolveCaptionsForTimestamp(
                     timeMs = frameTimeMs,
                     slideCaption = plan.images[sample.slideIndex].caption,
                     globalCaption = plan.request.globalCaption,
                     subtitleCues = plan.request.subtitleCues,
                     defaultStyle = plan.request.subtitleStyle,
+                    slideStartMs = slideStartMs,
+                    slideDurationMs = plan.request.perImageDurationMs,
+                )
+                val beatPulse = FrameRenderMath.computeBeatPulseIntensity(
+                    timeMs = frameTimeMs,
+                    bpm = plan.request.bpm,
+                    beatSyncEnabled = plan.request.beatSyncEnabled,
                 )
 
                 renderer.drawFrame(
@@ -345,6 +373,8 @@ class AndroidMediaCodecVideoComposer(
                     transitionType = plan.request.transitionType,
                     kenBurnsEnabled = plan.request.kenBurnsEnabled,
                     captions = activeCaptions,
+                    beatPulse = beatPulse,
+                    pipOverlayBitmap = currentPipBitmap,
                 )
 
                 val ptsNs = (frameIdx.toLong() * 1_000_000_000L) / fps.toLong()
@@ -368,6 +398,7 @@ class AndroidMediaCodecVideoComposer(
         } finally {
             runCatching { currentBitmap?.recycle() }
             runCatching { nextBitmap?.recycle() }
+            runCatching { currentPipBitmap?.recycle() }
             runCatching { renderer?.release() }
             runCatching { eglSurface?.release() }
             runCatching { encoder?.stop() }

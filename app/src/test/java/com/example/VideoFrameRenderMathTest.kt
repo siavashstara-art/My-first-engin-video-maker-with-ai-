@@ -1,9 +1,14 @@
 package com.example
 
+import com.example.afrina.core.video.AudioBeatAnalyzer
 import com.example.afrina.core.video.FrameRenderMath
+import com.example.afrina.core.video.ScriptToneBand
+import com.example.afrina.core.video.SmartBRollPlanner
 import com.example.afrina.core.video.SubtitlePosition
 import com.example.afrina.core.video.SubtitleStyle
 import com.example.afrina.core.video.TimedSubtitleCue
+import com.example.afrina.core.video.ToneScriptGenerator
+import com.example.afrina.core.video.VideoExportLimits
 import com.example.afrina.core.video.VideoTransitionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,5 +144,80 @@ class VideoFrameRenderMathTest {
         assertEquals(1.2f, FrameRenderMath.computeAudioEnvelopeGain(2_500L, total, 1.2f, 1_000L, 1_000L), 0.001f)
         assertEquals(0.6f, FrameRenderMath.computeAudioEnvelopeGain(4_500L, total, 1.2f, 1_000L, 1_000L), 0.001f)
         assertEquals(0f, FrameRenderMath.computeAudioEnvelopeGain(5_000L, total, 1.2f, 1_000L, 1_000L), 0.001f)
+    }
+
+    @Test
+    fun `kinetic word spans highlight active persian and english words across progress`() {
+        val persianWordsStart = FrameRenderMath.resolveKineticWords("موتور هوشمند آفرینا آماده است", 0.05f)
+        assertEquals(5, persianWordsStart.size)
+        assertTrue(persianWordsStart[0].isHighlighted)
+        assertFalse(persianWordsStart[4].isHighlighted)
+
+        val englishWordsEnd = FrameRenderMath.resolveKineticWords("Build fast with AFRINA", 0.95f)
+        assertEquals(4, englishWordsEnd.size)
+        assertTrue(englishWordsEnd[3].isHighlighted)
+        assertEquals("AFRINA", englishWordsEnd[3].word)
+    }
+
+    @Test
+    fun `beat sync snapping and pulse timing align to musical bpm`() {
+        val snapped = FrameRenderMath.computeBeatSnappedDurationMs(
+            requestedMs = 3_100L,
+            bpm = 120, // 500ms per beat, 1000ms per 2 beats
+            minMs = VideoExportLimits.MIN_IMAGE_DURATION_MS,
+            maxMs = VideoExportLimits.MAX_IMAGE_DURATION_MS,
+        )
+        assertEquals(3_000L, snapped)
+
+        val onBeatPulse = FrameRenderMath.computeBeatPulseIntensity(timeMs = 1_000L, bpm = 120, beatSyncEnabled = true)
+        val offBeatPulse = FrameRenderMath.computeBeatPulseIntensity(timeMs = 1_250L, bpm = 120, beatSyncEnabled = true)
+        assertEquals(1.0f, onBeatPulse, 0.001f)
+        assertEquals(0.0f, offBeatPulse, 0.001f)
+
+        // Synthetic 120 BPM energy curve (peak every 25 windows at 20ms/window = 500ms)
+        val energies = MutableList(150) { idx -> if (idx % 25 == 0) 0.9f else 0.1f }
+        val estimatedBpm = AudioBeatAnalyzer.estimateBpmFromEnergyCurve(energies, windowMs = 20L)
+        assertTrue("Expected estimated BPM near 120, got $estimatedBpm", estimatedBpm in 115..125)
+    }
+
+    @Test
+    fun `tone dial script generator and smart b-roll planner produce valid bilingual outputs`() {
+        val formalPlan = ToneScriptGenerator.generate(
+            projectTitle = "AFRINA Engine",
+            slideCount = 3,
+            toneDial = 0.1f,
+            isFa = true,
+            perSlideDurationMs = 3_000L,
+            bpm = 120,
+            beatSyncEnabled = true,
+        )
+        assertEquals(ScriptToneBand.SCIENTIFIC_FORMAL, formalPlan.toneBand)
+        assertEquals(3, formalPlan.slideCaptions.size)
+        assertEquals(3, formalPlan.timedCues.size)
+        assertEquals(3, formalPlan.bRollTags.size)
+
+        val viralPlan = ToneScriptGenerator.generate(
+            projectTitle = "AFRINA Engine",
+            slideCount = 2,
+            toneDial = 0.9f,
+            isFa = false,
+            perSlideDurationMs = 2_500L,
+            bpm = 120,
+            beatSyncEnabled = false,
+        )
+        assertEquals(ScriptToneBand.VIRAL_ENERGETIC, viralPlan.toneBand)
+        assertTrue(viralPlan.globalCaption.contains("AFRINA Engine"))
+
+        val assignments = SmartBRollPlanner.computeAutoBRollAssignments(
+            items = listOf("uri://1" to "AI Architecture", "uri://2" to "Studio Beat"),
+            uriSelector = { it.first },
+            existingPipSelector = { null },
+            captionSelector = { it.second },
+            projectTitle = "AFRINA",
+            isFa = false,
+        )
+        assertEquals("uri://2", assignments[0].first)
+        assertEquals("uri://1", assignments[1].first)
+        assertTrue(assignments[0].second.contains("B-Roll"))
     }
 }

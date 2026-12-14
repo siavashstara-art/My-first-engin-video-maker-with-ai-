@@ -93,6 +93,7 @@ fun VideoStudioScreen(
     onMoveSlide: (Int, Int) -> Unit,
     onRemoveSlide: (String) -> Unit,
     onSlideCaptionChange: (String, String) -> Unit,
+    onSlideBRollOverlayChange: (String, Uri?) -> Unit = { _, _ -> },
     onOrientationChange: (VideoOrientation) -> Unit,
     onPerImageDurationChange: (Long) -> Unit,
     onTransitionChange: (VideoTransitionType) -> Unit,
@@ -102,6 +103,14 @@ fun VideoStudioScreen(
     onSubtitleAlignmentChange: (SubtitleTextAlignment) -> Unit,
     onSubtitleFontSizeChange: (Float) -> Unit,
     onSubtitleBoldChange: (Boolean) -> Unit,
+    onKineticCaptionsChange: (Boolean) -> Unit = {},
+    onKineticHighlightColorChange: (Int) -> Unit = {},
+    onBeatSyncChange: (Boolean) -> Unit = {},
+    onBpmChange: (Int) -> Unit = {},
+    onSnapDurationToBeat: () -> Unit = {},
+    onToneDialChange: (Float) -> Unit = {},
+    onApplyToneScript: (Boolean) -> Unit = {},
+    onAutoMatchBRoll: (Boolean) -> Unit = {},
     onAddTimedCue: (String, Long, Long) -> Unit,
     onRemoveTimedCue: (String) -> Unit,
     onAudioSelected: (Uri) -> Unit,
@@ -124,6 +133,7 @@ fun VideoStudioScreen(
     val context = LocalContext.current
 
     var jobPendingSave by remember { mutableStateOf<VideoCompositionJob?>(null) }
+    var slideIdPendingBRoll by remember { mutableStateOf<String?>(null) }
     var playingJobId by remember { mutableStateOf<String?>(null) }
     var cueTextDraft by remember { mutableStateOf("") }
     var cueStartMsDraft by remember { mutableStateOf(0L) }
@@ -133,6 +143,16 @@ fun VideoStudioScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(VideoExportLimits.MAX_IMAGES)
     ) { uris ->
         if (uris.isNotEmpty()) onAddImages(uris)
+    }
+
+    val bRollPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val targetSlideId = slideIdPendingBRoll
+        slideIdPendingBRoll = null
+        if (targetSlideId != null && uri != null) {
+            onSlideBRollOverlayChange(targetSlideId, uri)
+        }
     }
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
@@ -270,6 +290,13 @@ fun VideoStudioScreen(
                                     onMoveRight = { onMoveSlide(index, +1) },
                                     onRemove = { onRemoveSlide(slide.id) },
                                     onCaptionChange = { onSlideCaptionChange(slide.id, it) },
+                                    onPickBRoll = {
+                                        slideIdPendingBRoll = slide.id
+                                        bRollPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onClearBRoll = { onSlideBRollOverlayChange(slide.id, null) },
                                 )
                             }
                         }
@@ -285,6 +312,22 @@ fun VideoStudioScreen(
                     onSeekMs = onSeekPreviewMs,
                     onTogglePlay = onTogglePreviewPlay,
                     onStopPlay = onStopPreviewPlay,
+                )
+            }
+
+            // Smart Creative Studio Enhancements (Kinetic Captions, Beat Sync, Tone Dial, B-Roll)
+            item {
+                SmartCreativeStudioCard(
+                    uiState = uiState,
+                    isFa = isFa,
+                    onKineticCaptionsChange = onKineticCaptionsChange,
+                    onKineticHighlightColorChange = onKineticHighlightColorChange,
+                    onBeatSyncChange = onBeatSyncChange,
+                    onBpmChange = onBpmChange,
+                    onSnapDurationToBeat = onSnapDurationToBeat,
+                    onToneDialChange = onToneDialChange,
+                    onApplyToneScript = { onApplyToneScript(isFa) },
+                    onAutoMatchBRoll = { onAutoMatchBRoll(isFa) },
                 )
             }
 
@@ -651,6 +694,7 @@ fun VideoStudioScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SlideDraftRow(
     index: Int,
@@ -661,6 +705,8 @@ private fun SlideDraftRow(
     onMoveRight: () -> Unit,
     onRemove: () -> Unit,
     onCaptionChange: (String) -> Unit,
+    onPickBRoll: () -> Unit,
+    onClearBRoll: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -730,6 +776,34 @@ private fun SlideDraftRow(
                 label = { Text(if (isFa) "کپشن اسلاید ${index + 1}" else "Slide ${index + 1} caption") },
                 modifier = Modifier.fillMaxWidth(),
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (slide.overlayTag != null) {
+                    MonoChip(text = slide.overlayTag)
+                }
+                OutlinedButton(
+                    onClick = onPickBRoll,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(
+                        text = if (slide.overlayPipUriString != null) {
+                            if (isFa) "تغییر B-Roll" else "Change B-Roll PiP"
+                        } else {
+                            if (isFa) "افزودن B-Roll روی تصویر" else "Attach B-Roll PiP"
+                        }
+                    )
+                }
+                if (slide.overlayPipUriString != null) {
+                    TextButton(
+                        onClick = onClearBRoll,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(if (isFa) "حذف B-Roll" else "Clear PiP")
+                    }
+                }
+            }
         }
     }
 }

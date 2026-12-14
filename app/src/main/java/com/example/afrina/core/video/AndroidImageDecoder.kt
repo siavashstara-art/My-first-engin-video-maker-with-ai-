@@ -59,6 +59,8 @@ object AndroidImageDecoder {
             width = if (swapped) bounds.outHeight else bounds.outWidth,
             height = if (swapped) bounds.outWidth else bounds.outHeight,
             caption = item.caption.trim(),
+            overlayPipUriString = item.overlayPipUriString?.takeIf { it.isNotBlank() },
+            overlayTag = item.overlayTag?.takeIf { it.isNotBlank() },
         )
     }
 

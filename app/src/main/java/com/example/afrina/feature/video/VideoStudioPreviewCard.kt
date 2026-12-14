@@ -5,7 +5,9 @@ import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,11 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -123,12 +130,20 @@ fun CompositionPreviewCard(
         )
         val currentSlide = uiState.slides.getOrNull(sample.slideIndex)
         val nextSlide = sample.nextSlideIndex?.let { uiState.slides.getOrNull(it) }
+        val slideStartMs = sample.slideIndex * uiState.perImageDurationMs
         val activeCaptions = FrameRenderMath.resolveCaptionsForTimestamp(
             timeMs = clampedTime,
             slideCaption = currentSlide?.caption.orEmpty(),
             globalCaption = uiState.globalCaption,
             subtitleCues = uiState.subtitleCues,
             defaultStyle = uiState.subtitleStyle,
+            slideStartMs = slideStartMs,
+            slideDurationMs = uiState.perImageDurationMs,
+        )
+        val beatPulse = FrameRenderMath.computeBeatPulseIntensity(
+            timeMs = clampedTime,
+            bpm = uiState.bpm,
+            beatSyncEnabled = uiState.beatSyncEnabled,
         )
 
         val audioGain = uiState.audioDraft?.let { audio ->
@@ -186,6 +201,7 @@ fun CompositionPreviewCard(
                         slideIndex = slideIndex,
                         slideProgress = slideProgress,
                         kenBurnsEnabled = uiState.kenBurnsEnabled,
+                        beatPulse = beatPulse,
                     )
                     drawImage(
                         image = bmp,
@@ -215,7 +231,44 @@ fun CompositionPreviewCard(
                 }
             }
 
-            // Subtitle overlay matching chosen position, alignment, and BiDi direction
+            // Smart B-Roll Picture-in-Picture (PiP) overlay preview
+            val pipThumb = currentSlide?.overlayPreviewThumbnail
+            if (pipThumb != null) {
+                Image(
+                    bitmap = pipThumb,
+                    contentDescription = "B-Roll PiP Overlay",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .size(width = 64.dp, height = 64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.5.dp, AfrinaPalette.ChampagneGold, RoundedCornerShape(10.dp)),
+                )
+            }
+
+            if (uiState.beatSyncEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xAA1A1613),
+                    border = BorderStroke(
+                        1.dp,
+                        if (beatPulse > 0.35f) AfrinaPalette.ChampagneGold else AfrinaPalette.WarmTaupe.copy(alpha = 0.5f),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "${uiState.bpm} BPM",
+                        color = if (beatPulse > 0.35f) AfrinaPalette.ChampagneGold else AfrinaPalette.IvoryInkDark,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            // Subtitle overlay matching chosen position, alignment, BiDi direction, and Kinetic highlights
             activeCaptions.forEach { caption ->
                 val isRtl = when (caption.style.alignment) {
                     SubtitleTextAlignment.RTL -> true
@@ -235,6 +288,40 @@ fun CompositionPreviewCard(
                     SubtitleTextAlignment.AUTO_BIDI -> TextAlign.Center
                 }
                 val layoutDir = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                val annotatedCaption = buildAnnotatedString {
+                    if (!caption.style.kineticCaptionsEnabled) {
+                        append(caption.text)
+                    } else {
+                        val words = FrameRenderMath.resolveKineticWords(caption.text, caption.windowProgress)
+                        if (words.isEmpty()) {
+                            append(caption.text)
+                        } else {
+                            var cursor = 0
+                            for (span in words) {
+                                if (span.startOffset > cursor) {
+                                    append(caption.text.substring(cursor, span.startOffset))
+                                }
+                                if (span.isHighlighted) {
+                                    withStyle(
+                                        SpanStyle(
+                                            color = Color(caption.style.kineticHighlightColorArgb),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = (caption.style.fontSizeSp * 0.62f).sp,
+                                        )
+                                    ) {
+                                        append(span.word)
+                                    }
+                                } else {
+                                    append(span.word)
+                                }
+                                cursor = span.endOffset
+                            }
+                            if (cursor < caption.text.length) {
+                                append(caption.text.substring(cursor))
+                            }
+                        }
+                    }
+                }
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
                     Surface(
                         modifier = Modifier
@@ -244,7 +331,7 @@ fun CompositionPreviewCard(
                         color = Color(caption.style.backgroundColorArgb),
                     ) {
                         Text(
-                            text = caption.text,
+                            text = annotatedCaption,
                             color = Color(caption.style.textColorArgb),
                             fontWeight = if (caption.style.bold) FontWeight.Bold else FontWeight.Normal,
                             style = MaterialTheme.typography.bodyMedium.copy(
