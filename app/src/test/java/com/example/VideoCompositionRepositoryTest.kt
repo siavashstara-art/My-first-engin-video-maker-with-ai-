@@ -193,7 +193,7 @@ class VideoCompositionRepositoryTest {
             )
 
             val jobId = repo.submitComposition(sampleRequest()).getOrThrow()
-            delay(100L)
+            java.lang.Thread.sleep(50L)
             assertTrue(repo.cancelJob(jobId))
             val finalJob = awaitTerminalJob(repo, jobId)
             assertEquals(VideoJobStatus.CANCELLED, finalJob.status)
@@ -287,8 +287,11 @@ class VideoCompositionRepositoryTest {
     ): com.example.afrina.core.video.VideoCompositionJob {
         repeat(300) {
             val found = repo.observeJobs().first().firstOrNull { it.jobId == jobId }
-            if (found != null && found.status.isTerminal) return found
-            java.lang.Thread.sleep(100L)
+            if (found != null && found.status.isTerminal) {
+                repo.awaitJobFinished(jobId)
+                return found
+            }
+            java.lang.Thread.sleep(50L)
         }
         error("Timed out waiting for job $jobId to reach terminal status")
     }

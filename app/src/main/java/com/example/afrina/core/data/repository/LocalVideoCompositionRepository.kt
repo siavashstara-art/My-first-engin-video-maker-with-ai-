@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -211,16 +212,18 @@ class LocalVideoCompositionRepository(
                                 updatedAtEpochMs = doneAt,
                             )
                         )
-                        db.auditLogDao().insert(
-                            AuditLogEntity(
-                                id = "aud-${UUID.randomUUID().toString().take(8)}",
-                                actor = "VideoStudio",
-                                action = "LOCAL_VIDEO_EXPORT_COMPLETED",
-                                target = "$jobId (${meta.width}x${meta.height}, audio=${meta.hasAudioTrack})",
-                                outcome = "VERIFIED_MP4_${meta.fileSizeBytes}B",
-                                timestampEpochMs = doneAt,
+                        runCatching {
+                            db.auditLogDao().insert(
+                                AuditLogEntity(
+                                    id = "aud-${UUID.randomUUID().toString().take(8)}",
+                                    actor = "VideoStudio",
+                                    action = "LOCAL_VIDEO_EXPORT_COMPLETED",
+                                    target = "$jobId (${meta.width}x${meta.height}, audio=${meta.hasAudioTrack})",
+                                    outcome = "VERIFIED_MP4_${meta.fileSizeBytes}B",
+                                    timestampEpochMs = doneAt,
+                                )
                             )
-                        )
+                        }
                     }.onFailure { err ->
                         runCatching { finalMp4File.delete() }
                         if (cancelledFlag.get() || err is CancellationException || err is InterruptedException) {
@@ -251,9 +254,17 @@ class LocalVideoCompositionRepository(
         return Result.success(jobId)
     }
 
+    suspend fun awaitJobFinished(jobId: String) {
+        activeJobs[jobId]?.coroutineJob?.join()
+    }
+
+    fun cancelAll() {
+        repoScope.cancel()
+    }
+
     override suspend fun cancelJob(jobId: String): Boolean {
         val handle = activeJobs[jobId]
-        val existing = db.videoCompositionJobDao().getById(jobId)
+        val existing = runCatching { db.videoCompositionJobDao().getById(jobId) }.getOrNull()
         if (handle != null) {
             handle.cancelledFlag.set(true)
             withTimeoutOrNull(2_000L) {
@@ -274,63 +285,67 @@ class LocalVideoCompositionRepository(
 
     override suspend fun deleteJob(jobId: String): Boolean {
         cancelJob(jobId)
-        val existing = db.videoCompositionJobDao().getById(jobId)
+        val existing = runCatching { db.videoCompositionJobDao().getById(jobId) }.getOrNull()
         existing?.filePath?.let { path ->
             runCatching { File(path).delete() }
         }
         runCatching { File(tempWorkingRootDir, jobId).deleteRecursively() }
-        return db.videoCompositionJobDao().deleteById(jobId) > 0
+        return runCatching { db.videoCompositionJobDao().deleteById(jobId) }.getOrDefault(0) > 0
     }
 
     private suspend fun markCancelled(jobId: String, reason: String) {
         val now = System.currentTimeMillis()
-        val existing = db.videoCompositionJobDao().getById(jobId) ?: return
-        if (existing.status == VideoJobStatus.COMPLETED.name) return
-        db.videoCompositionJobDao().upsert(
-            existing.copy(
-                status = VideoJobStatus.CANCELLED.name,
-                stageLabelEn = reason,
-                stageLabelFa = "ساخت ویدیو لغو شد",
-                errorMessage = null,
-                updatedAtEpochMs = now,
+        runCatching {
+            val existing = db.videoCompositionJobDao().getById(jobId) ?: return
+            if (existing.status == VideoJobStatus.COMPLETED.name) return
+            db.videoCompositionJobDao().upsert(
+                existing.copy(
+                    status = VideoJobStatus.CANCELLED.name,
+                    stageLabelEn = reason,
+                    stageLabelFa = "ساخت ویدیو لغو شد",
+                    errorMessage = null,
+                    updatedAtEpochMs = now,
+                )
             )
-        )
-        db.auditLogDao().insert(
-            AuditLogEntity(
-                id = "aud-${UUID.randomUUID().toString().take(8)}",
-                actor = "VideoStudio",
-                action = "LOCAL_VIDEO_EXPORT_CANCELLED",
-                target = jobId,
-                outcome = "CANCELLED_CLEANUP",
-                timestampEpochMs = now,
+            db.auditLogDao().insert(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID().toString().take(8)}",
+                    actor = "VideoStudio",
+                    action = "LOCAL_VIDEO_EXPORT_CANCELLED",
+                    target = jobId,
+                    outcome = "CANCELLED_CLEANUP",
+                    timestampEpochMs = now,
+                )
             )
-        )
+        }
     }
 
     private suspend fun markFailed(jobId: String, fallback: VideoCompositionJobEntity, message: String) {
         val now = System.currentTimeMillis()
-        val existing = db.videoCompositionJobDao().getById(jobId) ?: fallback
-        val failedAudioStatus = if (existing.audioAttached) AudioMuxStatus.FAILED.name else AudioMuxStatus.NO_AUDIO_REQUESTED.name
-        db.videoCompositionJobDao().upsert(
-            existing.copy(
-                status = VideoJobStatus.FAILED.name,
-                stageLabelEn = "Export failed",
-                stageLabelFa = "خطا در ساخت ویدیو",
-                audioStatus = failedAudioStatus,
-                errorMessage = message,
-                updatedAtEpochMs = now,
+        runCatching {
+            val existing = db.videoCompositionJobDao().getById(jobId) ?: fallback
+            val failedAudioStatus = if (existing.audioAttached) AudioMuxStatus.FAILED.name else AudioMuxStatus.NO_AUDIO_REQUESTED.name
+            db.videoCompositionJobDao().upsert(
+                existing.copy(
+                    status = VideoJobStatus.FAILED.name,
+                    stageLabelEn = "Export failed",
+                    stageLabelFa = "خطا در ساخت ویدیو",
+                    audioStatus = failedAudioStatus,
+                    errorMessage = message,
+                    updatedAtEpochMs = now,
+                )
             )
-        )
-        db.auditLogDao().insert(
-            AuditLogEntity(
-                id = "aud-${UUID.randomUUID().toString().take(8)}",
-                actor = "VideoStudio",
-                action = "LOCAL_VIDEO_EXPORT_FAILED",
-                target = jobId,
-                outcome = message.take(80),
-                timestampEpochMs = now,
+            db.auditLogDao().insert(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID().toString().take(8)}",
+                    actor = "VideoStudio",
+                    action = "LOCAL_VIDEO_EXPORT_FAILED",
+                    target = jobId,
+                    outcome = message.take(80),
+                    timestampEpochMs = now,
+                )
             )
-        )
+        }
     }
 }
 
