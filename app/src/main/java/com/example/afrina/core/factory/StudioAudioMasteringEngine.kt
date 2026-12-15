@@ -62,6 +62,7 @@ object StudioAudioMasteringEngine {
         loopToMatchVideo: Boolean = true,
     ): AudioTrackSpec = AudioTrackSpec(
         uriString = Uri.fromFile(audioFile).toString(),
+        displayName = "Studio Mastered Dubbing",
         volume = volume.coerceIn(0.1f, 1.0f),
         trimStartMs = 0L,
         trimEndMs = 0L,

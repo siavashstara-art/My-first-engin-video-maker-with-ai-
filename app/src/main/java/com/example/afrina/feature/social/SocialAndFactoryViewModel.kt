@@ -332,6 +332,63 @@ class SocialAndFactoryViewModel(
         }
     }
 
+    fun startCreatorVocalRecording(jobId: String) {
+        val rec = vocalRecorder ?: return
+        activeRecordingJobIdFlow.value = jobId
+        vocalRecordingFlow.value = true
+        rec.startRecording(jobId)
+        feedbackFlow.value = "شروع ضبط صدای خود روی پروژه..."
+    }
+
+    fun stopCreatorVocalRecording(jobId: String) {
+        val rec = vocalRecorder ?: return
+        val fileRes = rec.stopRecording()
+        vocalRecordingFlow.value = false
+        activeRecordingJobIdFlow.value = null
+        val file = fileRes.getOrNull()
+        feedbackFlow.value = if (file != null && file.exists()) "صدای شما با موفقیت ضبط و روی ویدیو تنظیم شد." else "خطا در ذخیره صدای ضبط شده."
+    }
+
+    fun synthesizeStudioDubbing(jobId: String) {
+        viewModelScope.launch {
+            processingFlow.value = true
+            val actor = uaps.currentFounderActor()
+            val res = contentFactoryEngine.synthesizeStudioDubbing(actor, jobId)
+            processingFlow.value = false
+            feedbackFlow.value = res.fold(
+                onSuccess = { "دوبله و زیرنویس انگلیسی/فارسی با موفقیت سنتز شد." },
+                onFailure = { err -> err.message ?: "خطا در سنتز دوبله" },
+            )
+        }
+    }
+
+    fun auditMusicCopyrightForJob(jobId: String) {
+        viewModelScope.launch {
+            val job = contentFactoryEngine.getJob(jobId)
+            if (job != null) {
+                val assets = job.selectedAssetIds.mapNotNull { contentFactoryEngine.getAsset(it) }
+                val audioAsset = assets.firstOrNull { it.mediaKind == com.example.afrina.core.factory.AssetMediaKind.AUDIO }
+                val audit = if (audioAsset != null) {
+                    com.example.afrina.core.factory.CopyrightAndRightsIntelligence.evaluateMusicTrackCopyright(
+                        trackTitle = audioAsset.title,
+                        sourceKind = audioAsset.sourceKind,
+                        licenseType = audioAsset.licenseType,
+                        artist = audioAsset.originalCreator,
+                    )
+                } else {
+                    com.example.afrina.core.factory.CopyrightAndRightsIntelligence.evaluateMusicTrackCopyright(
+                        trackTitle = "Default Royalty-Free Ambient Beat",
+                        sourceKind = com.example.afrina.core.factory.AssetSourceKind.AFRINA_AI_GENERATED,
+                        licenseType = com.example.afrina.core.factory.AssetLicenseType.ROYALTY_FREE,
+                        artist = "Afrina Studio",
+                    )
+                }
+                musicCopyrightAuditFlow.value = audit
+                feedbackFlow.value = "بررسی کپی‌رایت موسیقی: ${audit.warningFa}"
+            }
+        }
+    }
+
     fun triggerEmergencyStop() {
         viewModelScope.launch {
             val actor = uaps.currentFounderActor()

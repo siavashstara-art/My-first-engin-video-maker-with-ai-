@@ -526,6 +526,7 @@ class AfrinaContentFactoryEngine(
             latestUserVocal != null && latestUserVocal.exists() -> {
                 com.example.afrina.core.video.AudioTrackSpec(
                     uriString = android.net.Uri.fromFile(latestUserVocal).toString(),
+                    displayName = "Creator Vocal",
                     volume = 1.0f,
                     fadeInMs = 250L,
                     fadeOutMs = 450L,
@@ -541,6 +542,7 @@ class AfrinaContentFactoryEngine(
                 audioAsset?.localOrStreamRef?.let { uri ->
                     com.example.afrina.core.video.AudioTrackSpec(
                         uriString = uri,
+                        displayName = audioAsset.title,
                         volume = 0.85f,
                         fadeInMs = 300L,
                         fadeOutMs = 500L,
@@ -1090,6 +1092,10 @@ class AfrinaContentFactoryEngine(
             updatedAtEpochMs = now,
         )
     }
+
+    suspend fun getAsset(assetId: String): LicensedMediaAssetRecord? = getAssetInternal(assetId)
+
+    suspend fun getJob(jobId: String): ContentFactoryJob? = getJobInternal(jobId)
 
     private suspend fun getAssetInternal(assetId: String): LicensedMediaAssetRecord? =
         mutex.withLock { inMemoryAssets[assetId] } ?: assetDao?.getById(assetId)?.toDomain()

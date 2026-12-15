@@ -44,6 +44,8 @@ class FounderGatewayBackendTest {
 
         // 1. Health check shows awaiting bootstrap honestly
         val healthRes = client.get("/v1/system/health")
+        println("HEALTH_CHECK_STATUS: " + healthRes.status.value)
+        println("HEALTH_CHECK_RAW_JSON: " + healthRes.bodyAsText())
         assertEquals(HttpStatusCode.OK, healthRes.status)
         assertTrue(healthRes.bodyAsText().contains("AWAITING_FOUNDER_BOOTSTRAP"))
 
