@@ -22,6 +22,7 @@ import com.example.afrina.feature.pipelines.PipelinesViewModel
 import com.example.afrina.feature.projects.ProjectsViewModel
 import com.example.afrina.feature.settings.SettingsViewModel
 import com.example.afrina.feature.video.VideoStudioViewModel
+import com.example.afrina.feature.social.SocialAndFactoryViewModel
 import com.example.afrina.navigation.AfrinaRootShell
 
 class MainActivity : ComponentActivity() {
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
                 val videoStudioVm: VideoStudioViewModel = viewModel(factory = factory)
                 val imageStudioVm: ImageStudioViewModel = viewModel(factory = factory)
                 val cloudVideoStudioVm: CloudVideoStudioViewModel = viewModel(factory = factory)
+                val socialAndFactoryVm: SocialAndFactoryViewModel = viewModel(factory = factory)
 
                 AfrinaRootShell(
                     dashboardViewModel = dashboardVm,
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
                     videoStudioViewModel = videoStudioVm,
                     imageStudioViewModel = imageStudioVm,
                     cloudVideoStudioViewModel = cloudVideoStudioVm,
+                    socialAndFactoryViewModel = socialAndFactoryVm,
                     pipelinesViewModel = pipelinesVm,
                     settingsViewModel = settingsVm,
                 )
@@ -121,6 +124,16 @@ private class AfrinaViewModelFactory(
             CloudVideoStudioViewModel::class.java -> CloudVideoStudioViewModel(
                 appContext = container.appContext,
                 repository = container.cloudVideoGenerationRepository,
+            ) as T
+
+            SocialAndFactoryViewModel::class.java -> SocialAndFactoryViewModel(
+                contentFactoryEngine = container.contentFactoryEngine,
+                socialHubEngine = container.socialHubEngine,
+                uaps = container.universalAuthoritySystem,
+                emergencyControl = container.emergencyControlCenter,
+                ttsOutputPort = container.androidTextToSpeechOutputPort,
+                sttEngine = container.androidSpeechToTextEngine,
+                context = container.appContext,
             ) as T
 
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

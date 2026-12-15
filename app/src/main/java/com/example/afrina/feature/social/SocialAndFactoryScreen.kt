@@ -86,6 +86,10 @@ fun SocialAndFactoryScreen(
     onTriggerEmergencyStop: () -> Unit,
     onResumeWorkflows: () -> Unit,
     onPhotoUrisPicked: (List<android.net.Uri>) -> Unit,
+    onStartCreatorVocalRecording: (String) -> Unit = {},
+    onStopCreatorVocalRecording: (String) -> Unit = {},
+    onSynthesizeStudioDubbing: (String) -> Unit = {},
+    onAuditMusicCopyright: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -233,6 +237,10 @@ fun SocialAndFactoryScreen(
                     onExportMp4 = onExportJobMp4,
                     onStageToSocial = onStageJobToSocial,
                     socialAccounts = uiState.socialAccounts,
+                    onStartCreatorVocalRecording = onStartCreatorVocalRecording,
+                    onStopCreatorVocalRecording = onStopCreatorVocalRecording,
+                    onSynthesizeStudioDubbing = onSynthesizeStudioDubbing,
+                    onAuditMusicCopyright = onAuditMusicCopyright,
                 )
 
                 1 -> ContentFactoryTab(
@@ -282,6 +290,10 @@ private fun ReelsAndStoryStudioTab(
     onExportMp4: (String) -> Unit,
     onStageToSocial: (String, String) -> Unit,
     socialAccounts: List<com.example.afrina.core.social.SocialAccountProfile>,
+    onStartCreatorVocalRecording: (String) -> Unit,
+    onStopCreatorVocalRecording: (String) -> Unit,
+    onSynthesizeStudioDubbing: (String) -> Unit,
+    onAuditMusicCopyright: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -483,6 +495,51 @@ private fun ReelsAndStoryStudioTab(
                                 Spacer(Modifier.width(4.dp))
                                 Text("سوشال هاب")
                             }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val isRecordingThisJob = uiState.isVocalRecording && uiState.activeRecordingJobId == job.jobId
+                        OutlinedButton(
+                            onClick = {
+                                if (isRecordingThisJob) {
+                                    onStopCreatorVocalRecording(job.jobId)
+                                } else {
+                                    onStartCreatorVocalRecording(job.jobId)
+                                }
+                            },
+                            colors = if (isRecordingThisJob) ButtonDefaults.outlinedButtonColors(contentColor = AfrinaPalette.RustAlert) else ButtonDefaults.outlinedButtonColors(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("factory_vocal_record_button_${job.jobId}"),
+                        ) {
+                            Icon(if (isRecordingThisJob) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isRecordingThisJob) "توقف ضبط" else "ضبط صدای من")
+                        }
+
+                        OutlinedButton(
+                            onClick = { onSynthesizeStudioDubbing(job.jobId) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("factory_dubbing_button_${job.jobId}"),
+                        ) {
+                            Text("دوبله و زیرنویس")
+                        }
+
+                        OutlinedButton(
+                            onClick = { onAuditMusicCopyright(job.jobId) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("factory_copyright_audit_button_${job.jobId}"),
+                        ) {
+                            Text("کپی‌رایت")
                         }
                     }
                 }

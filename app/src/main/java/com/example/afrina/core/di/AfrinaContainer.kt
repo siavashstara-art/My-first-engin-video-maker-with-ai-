@@ -2,6 +2,7 @@ package com.example.afrina.core.di
 
 import android.content.Context
 import com.example.afrina.core.ai.CentralAiProviderRouter
+import com.example.afrina.core.ai.FirebaseAiLogicAdapter
 import com.example.afrina.core.ai.FreeTierFallbackProxyAdapter
 import com.example.afrina.core.ai.FreeTierPrimaryProxyAdapter
 import com.example.afrina.core.ai.PaidFrontierCloudAdapter
@@ -89,6 +90,7 @@ class AfrinaContainer(context: Context) {
 
     private val centralAiProviderRouter = CentralAiProviderRouter(
         adapters = listOf(
+            FirebaseAiLogicAdapter(),
             FreeTierPrimaryProxyAdapter(),
             FreeTierFallbackProxyAdapter(),
             SelfHostedOpenWeightAdapter(),

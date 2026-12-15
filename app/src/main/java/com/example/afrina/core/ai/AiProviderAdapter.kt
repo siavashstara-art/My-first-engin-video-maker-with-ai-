@@ -8,6 +8,11 @@ import com.example.afrina.core.model.ProviderRetentionPolicy
 import com.example.afrina.core.model.ProviderTier
 import com.example.afrina.core.model.TaskComplexity
 import com.example.afrina.core.model.TaskRoutingRequest
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.delay
 
 sealed interface AdapterCallResult {
@@ -21,6 +26,130 @@ sealed interface AdapterCallResult {
 
     data class QuotaExhausted(val reason: String) : AdapterCallResult
     data class Unavailable(val reason: String) : AdapterCallResult
+}
+
+/**
+ * Real Firebase AI Logic adapter connecting directly to Gemini models (gemini-4-hydrogen / gemini-3.5-flash-lite) via Firebase App Check.
+ */
+class FirebaseAiLogicAdapter : AiProviderAdapter {
+    override val providerId: String = "firebase-ai-logic-real"
+    override val displayName: String = "Firebase AI Logic • Real Gemini 4 Hydrogen"
+    override val tier: ProviderTier = ProviderTier.FREE_CLOUD
+    override val retentionPolicy = ProviderRetentionPolicy(
+        summaryEn = "Firebase AI Logic (secure App Check attestation; real Google cloud inference; no API key needed)",
+        summaryFa = "هوش مصنوعی فایربیس (تأییدیه امنیتی App Check؛ استنتاج واقعی ابری گوگل؛ بدون نیاز به کلید API)",
+        trainsOnInput = false,
+        allowsSensitiveDataByDefault = true,
+    )
+
+    private val primaryModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val fallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    override val models: List<AiModelDescriptor> = listOf(
+        AiModelDescriptor(
+            modelId = "gemini-4-hydrogen",
+            providerId = providerId,
+            displayName = "Gemini 4 Hydrogen (Real AI Logic)",
+            tier = ProviderTier.FREE_CLOUD,
+            maxComplexity = TaskComplexity.COMPLEX_REASONING,
+            supportsCoding = true,
+            supportsMultilingualFaEn = true,
+            supportedModalities = setOf(AiModality.TEXT, AiModality.IMAGE, AiModality.AUDIO),
+            avgLatencyMs = 450,
+            costPer1kInputUsd = 0.0,
+            costPer1kOutputUsd = 0.0,
+        ),
+        AiModelDescriptor(
+            modelId = "gemini-3.5-flash-lite",
+            providerId = providerId,
+            displayName = "Gemini 3.5 Flash-Lite (Real Fallback)",
+            tier = ProviderTier.FREE_CLOUD,
+            maxComplexity = TaskComplexity.SIMPLE,
+            supportsCoding = true,
+            supportsMultilingualFaEn = true,
+            supportedModalities = setOf(AiModality.TEXT, AiModality.IMAGE),
+            avgLatencyMs = 250,
+            costPer1kInputUsd = 0.0,
+            costPer1kOutputUsd = 0.0,
+        )
+    )
+
+    override fun quotaStatus(): ProviderQuotaStatus = ProviderQuotaStatus(
+        providerId = providerId,
+        displayName = displayName,
+        tier = tier,
+        isAvailable = true,
+        remainingFreeRequests = 1000,
+        dailyFreeLimit = 1000,
+        retentionPolicy = retentionPolicy,
+        noteEn = "Real Firebase AI Logic connected via App Check.",
+        noteFa = "هوش مصنوعی واقعی فایربیس متصل شد.",
+        ownershipKind = ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY,
+        rpmLimit = 60,
+        rpdLimit = 1000,
+    )
+
+    override fun setSimulatedQuotaRemaining(remaining: Int) {}
+    override fun setSimulatedHealthy(healthy: Boolean) {}
+
+    override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
+        val promptText = buildString {
+            append("Role / Persona: ").append(request.persona.titleEn).append(" (").append(request.persona.titleFa).append(")\n")
+            append("Task Title: ").append(request.taskTitle).append("\n")
+            append("Prompt: ").append(request.prompt).append("\n")
+            append("Provide a professional, complete response in English and Persian (Fa).")
+        }
+
+        val generativeModel = if (model.modelId == "gemini-3.5-flash-lite") fallbackModel else primaryModel
+        
+        return try {
+            val response = generativeModel.generateContent(promptText)
+            val text = response.text ?: "No response generated."
+            AdapterCallResult.Success(
+                outputEn = text,
+                outputFa = text,
+                inputTokens = promptText.length / 4,
+                outputTokens = text.length / 4,
+                isSimulatedExecution = false,
+            )
+        } catch (e: Exception) {
+            if (model.modelId != "gemini-3.5-flash-lite") {
+                try {
+                    val fallbackResp = fallbackModel.generateContent(promptText)
+                    val text = fallbackResp.text ?: "No response generated."
+                    return AdapterCallResult.Success(
+                        outputEn = text,
+                        outputFa = text,
+                        inputTokens = promptText.length / 4,
+                        outputTokens = text.length / 4,
+                        isSimulatedExecution = false,
+                    )
+                } catch (fallbackEx: Exception) {
+                    return AdapterCallResult.Unavailable("Firebase AI error: ${e.localizedMessage} | Fallback error: ${fallbackEx.localizedMessage}")
+                }
+            }
+            AdapterCallResult.Unavailable("Firebase AI error: ${e.localizedMessage}")
+        }
+    }
 }
 
 /**

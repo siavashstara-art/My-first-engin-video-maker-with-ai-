@@ -86,6 +86,8 @@ import com.example.afrina.feature.image.ImageStudioScreen
 import com.example.afrina.feature.image.ImageStudioViewModel
 import com.example.afrina.feature.video.VideoStudioScreen
 import com.example.afrina.feature.video.VideoStudioViewModel
+import com.example.afrina.feature.social.SocialAndFactoryScreen
+import com.example.afrina.feature.social.SocialAndFactoryViewModel
 
 enum class AfrinaDestination(val route: String, val icon: ImageVector) {
     Dashboard("dashboard", Icons.Outlined.Dashboard),
@@ -105,6 +107,7 @@ fun AfrinaRootShell(
     videoStudioViewModel: VideoStudioViewModel,
     imageStudioViewModel: ImageStudioViewModel,
     cloudVideoStudioViewModel: CloudVideoStudioViewModel,
+    socialAndFactoryViewModel: SocialAndFactoryViewModel,
     pipelinesViewModel: PipelinesViewModel,
     settingsViewModel: SettingsViewModel,
 ) {
@@ -120,6 +123,7 @@ fun AfrinaRootShell(
     val videoStudioState by videoStudioViewModel.uiState.collectAsStateWithLifecycle()
     val imageStudioState by imageStudioViewModel.uiState.collectAsStateWithLifecycle()
     val cloudVideoStudioState by cloudVideoStudioViewModel.uiState.collectAsStateWithLifecycle()
+    val socialAndFactoryState by socialAndFactoryViewModel.uiState.collectAsStateWithLifecycle()
     val pipelinesState by pipelinesViewModel.uiState.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -338,7 +342,19 @@ fun AfrinaRootShell(
                                     SegmentedButton(
                                         selected = studioTabIndex == 0,
                                         onClick = { studioTabIndex = 0 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
+                                        modifier = Modifier.testTag("studio_mode_content_factory"),
+                                    ) {
+                                        Text(
+                                            text = strings.studioTabContentFactoryLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    SegmentedButton(
+                                        selected = studioTabIndex == 1,
+                                        onClick = { studioTabIndex = 1 },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
                                         modifier = Modifier.testTag("studio_mode_video"),
                                     ) {
                                         Text(
@@ -348,9 +364,9 @@ fun AfrinaRootShell(
                                         )
                                     }
                                     SegmentedButton(
-                                        selected = studioTabIndex == 1,
-                                        onClick = { studioTabIndex = 1 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                                        selected = studioTabIndex == 2,
+                                        onClick = { studioTabIndex = 2 },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
                                         modifier = Modifier.testTag("studio_mode_image"),
                                     ) {
                                         Text(
@@ -360,9 +376,9 @@ fun AfrinaRootShell(
                                         )
                                     }
                                     SegmentedButton(
-                                        selected = studioTabIndex == 2,
-                                        onClick = { studioTabIndex = 2 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                                        selected = studioTabIndex == 3,
+                                        onClick = { studioTabIndex = 3 },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
                                         modifier = Modifier.testTag("studio_mode_cloud_video"),
                                     ) {
                                         Text(
@@ -375,6 +391,33 @@ fun AfrinaRootShell(
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     when (studioTabIndex) {
                                         0 -> {
+                                            SocialAndFactoryScreen(
+                                                uiState = socialAndFactoryState,
+                                                onSelectTab = socialAndFactoryViewModel::selectTab,
+                                                onSelectDeliverableType = socialAndFactoryViewModel::selectDeliverableType,
+                                                onSelectProductionMode = socialAndFactoryViewModel::selectProductionMode,
+                                                onSelectPublishingMode = socialAndFactoryViewModel::selectPublishingMode,
+                                                onSelectPlatform = socialAndFactoryViewModel::selectPlatform,
+                                                onSetMicrophonePermission = socialAndFactoryViewModel::setMicrophonePermission,
+                                                onStartVoiceRecording = socialAndFactoryViewModel::startVoiceRecording,
+                                                onStopVoiceAndSubmit = socialAndFactoryViewModel::stopVoiceAndSubmit,
+                                                onCreateContentFromCommand = socialAndFactoryViewModel::createContentFromCommand,
+                                                onExportJobMp4 = socialAndFactoryViewModel::exportJobMp4,
+                                                onStageJobToSocial = socialAndFactoryViewModel::stageJobToSocial,
+                                                onSearchMedia = socialAndFactoryViewModel::searchMedia,
+                                                onConnectSocialAccount = socialAndFactoryViewModel::connectSocialAccount,
+                                                onApproveSocialItem = socialAndFactoryViewModel::approveSocialItem,
+                                                onPublishSocialItem = socialAndFactoryViewModel::publishSocialItem,
+                                                onTriggerEmergencyStop = socialAndFactoryViewModel::triggerEmergencyStop,
+                                                onResumeWorkflows = socialAndFactoryViewModel::resumeWorkflows,
+                                                onPhotoUrisPicked = socialAndFactoryViewModel::setSelectedPhotoUris,
+                                                onStartCreatorVocalRecording = socialAndFactoryViewModel::startCreatorVocalRecording,
+                                                onStopCreatorVocalRecording = socialAndFactoryViewModel::stopCreatorVocalRecording,
+                                                onSynthesizeStudioDubbing = socialAndFactoryViewModel::synthesizeStudioDubbing,
+                                                onAuditMusicCopyright = socialAndFactoryViewModel::auditMusicCopyrightForJob,
+                                            )
+                                        }
+                                        1 -> {
                                             VideoStudioScreen(
                                                 uiState = videoStudioState,
                                                 onTitleChange = videoStudioViewModel::updateTitle,
@@ -418,7 +461,7 @@ fun AfrinaRootShell(
                                                 onDismissFeedback = videoStudioViewModel::dismissFeedback,
                                             )
                                         }
-                                        1 -> {
+                                        2 -> {
                                             ImageStudioScreen(
                                                 uiState = imageStudioState,
                                                 onPromptChange = imageStudioViewModel::updatePrompt,
@@ -437,7 +480,7 @@ fun AfrinaRootShell(
                                                 onSaveImageToUri = imageStudioViewModel::copyImageToUri,
                                                 onUseImageInVideo = { uri ->
                                                     videoStudioViewModel.addSelectedImages(listOf(uri))
-                                                    studioTabIndex = 0
+                                                    studioTabIndex = 1
                                                 },
                                                 onDismissFeedback = imageStudioViewModel::dismissFeedback,
                                             )
