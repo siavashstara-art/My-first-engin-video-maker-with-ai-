@@ -987,6 +987,9 @@ class RealTimeVoiceConversationEngine(
             supportedLocaleTags = listOf("fa-IR", "en-US"),
             activeLocaleTag = "fa-IR",
             activeStyle = when (base.persona) {
+                AfrinaPersona.NAFAS -> VoicePresentationStyle.EXECUTIVE_CONCISE
+                AfrinaPersona.AVA,
+                AfrinaPersona.RADIN -> VoicePresentationStyle.NATURAL_CONVERSATIONAL
                 AfrinaPersona.ARCHITECT_STRATEGIST,
                 AfrinaPersona.BUILDER_ENGINEER,
                 AfrinaPersona.GUARDIAN_SENTINEL -> VoicePresentationStyle.EXECUTIVE_CONCISE

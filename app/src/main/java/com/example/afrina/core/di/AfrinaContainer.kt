@@ -10,6 +10,7 @@ import com.example.afrina.core.ai.PersonaDispatcher
 import com.example.afrina.core.ai.SelfHostedOpenWeightAdapter
 import com.example.afrina.core.assistant.FounderExecutiveAssistant
 import com.example.afrina.core.assistant.PersistentSharedMemoryBridge
+import com.example.afrina.core.avatar.AvatarCustomizationEngine
 import com.example.afrina.core.cloudvideo.AndroidVideoGenerationOutputVerifier
 import com.example.afrina.core.cloudvideo.DefaultVideoGenerationPort
 import com.example.afrina.core.cloudvideo.PreparedKtorCloudVideoTransport
@@ -131,6 +132,7 @@ class AfrinaContainer(context: Context) {
 
     val androidSpeechToTextEngine = AndroidSpeechToTextEngine(appContext)
     val androidTextToSpeechOutputPort = AndroidTextToSpeechOutputPort(appContext)
+    val avatarCustomizationEngine = AvatarCustomizationEngine(appContext)
 
     val voiceConversationRepository: VoiceConversationRepository = RealTimeVoiceConversationEngine(
         personaArchitectureRepository = personaArchitectureRepository,

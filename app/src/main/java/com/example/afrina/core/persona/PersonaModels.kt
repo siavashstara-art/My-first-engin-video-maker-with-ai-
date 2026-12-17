@@ -9,6 +9,7 @@ import com.example.afrina.core.model.TaskComplexity
 enum class GenderPresentation {
     NEUTRAL,
     MALE,
+    FEMALE,
 }
 
 data class PersonaBehavioralConfig(

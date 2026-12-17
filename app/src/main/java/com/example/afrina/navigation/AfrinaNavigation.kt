@@ -88,6 +88,8 @@ import com.example.afrina.feature.video.VideoStudioScreen
 import com.example.afrina.feature.video.VideoStudioViewModel
 import com.example.afrina.feature.social.SocialAndFactoryScreen
 import com.example.afrina.feature.social.SocialAndFactoryViewModel
+import com.example.afrina.core.avatar.AvatarCustomizationEngine
+import com.example.afrina.feature.avatar3d.Afrina3DStudioScreen
 
 enum class AfrinaDestination(val route: String, val icon: ImageVector) {
     Dashboard("dashboard", Icons.Outlined.Dashboard),
@@ -110,6 +112,7 @@ fun AfrinaRootShell(
     socialAndFactoryViewModel: SocialAndFactoryViewModel,
     pipelinesViewModel: PipelinesViewModel,
     settingsViewModel: SettingsViewModel,
+    avatarCustomizationEngine: AvatarCustomizationEngine? = null,
 ) {
     val strings = LocalAfrinaStrings.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
@@ -286,6 +289,7 @@ fun AfrinaRootShell(
                                 onNavigateProjects = { navigateTo(AfrinaDestination.Projects) },
                                 onNavigateAgents = { navigateTo(AfrinaDestination.Agents) },
                                 onNavigatePipelines = { navigateTo(AfrinaDestination.Pipelines) },
+                                onNavigateAvatar3D = { navController.navigate("avatar_3d") },
                                 onMicPermissionResult = dashboardViewModel::onMicrophonePermissionChanged,
                                 onStartVoiceListening = dashboardViewModel::startVoiceListening,
                                 onStopAndSubmitVoice = dashboardViewModel::stopAndSubmitVoice,
@@ -535,6 +539,16 @@ fun AfrinaRootShell(
                                 onSaveBackendUrl = settingsViewModel::saveBackendUrl,
                                 onClearBackendUrl = settingsViewModel::clearBackendUrl,
                                 onTestBackendConnection = { settingsViewModel.testBackendConnection() },
+                            )
+                        }
+                        composable("avatar_3d") {
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val resolvedEngine = remember(avatarCustomizationEngine, context) {
+                                avatarCustomizationEngine ?: AvatarCustomizationEngine(context)
+                            }
+                            Afrina3DStudioScreen(
+                                engine = resolvedEngine,
+                                onBack = { navController.popBackStack() },
                             )
                         }
                     }

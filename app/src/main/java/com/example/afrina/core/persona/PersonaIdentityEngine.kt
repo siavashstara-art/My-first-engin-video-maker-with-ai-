@@ -737,12 +737,18 @@ class PersonaIdentityEngine(
         now: Long,
     ): PersonaIdentityConfiguration {
         val visualPreset = when (base.persona) {
+            AfrinaPersona.NAFAS -> VisualStylePreset.EXECUTIVE_CHARCOAL
+            AfrinaPersona.AVA -> VisualStylePreset.WARM_EDITORIAL
+            AfrinaPersona.RADIN -> VisualStylePreset.TERRACOTTA_ATELIER
             AfrinaPersona.ARCHITECT_STRATEGIST -> VisualStylePreset.ARCHITECTURAL_MINIMAL
             AfrinaPersona.BUILDER_ENGINEER -> VisualStylePreset.EXECUTIVE_CHARCOAL
             AfrinaPersona.COMPANION_EMPATHY -> VisualStylePreset.WARM_EDITORIAL
             AfrinaPersona.GUARDIAN_SENTINEL -> VisualStylePreset.TERRACOTTA_ATELIER
         }
         val clothing = when (base.persona) {
+            AfrinaPersona.NAFAS -> "Executive lead professional attire & technical integration gear"
+            AfrinaPersona.AVA -> "Elegant high-fashion editorial attire & traditional/modern outfits"
+            AfrinaPersona.RADIN -> "Athletic grooming-focused styling & regional/modern menswear"
             AfrinaPersona.ARCHITECT_STRATEGIST -> "Structured linen blazer & warm ivory collar"
             AfrinaPersona.BUILDER_ENGINEER -> "Minimalist charcoal studio knitwear"
             AfrinaPersona.COMPANION_EMPATHY -> "Soft earth-toned casual attire"

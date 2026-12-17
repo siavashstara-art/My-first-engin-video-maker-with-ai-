@@ -276,7 +276,11 @@ fun FreeFirstRouterPanel(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    MonoChip(text = "${profile.canonicalName} • ${if (profile.genderPresentation == GenderPresentation.MALE) "MALE_TWIN" else "NEUTRAL"}")
+                    MonoChip(text = "${profile.canonicalName} • ${when (profile.genderPresentation) {
+                        GenderPresentation.MALE -> "MALE"
+                        GenderPresentation.FEMALE -> "FEMALE"
+                        GenderPresentation.NEUTRAL -> "NEUTRAL"
+                    }}")
                     MonoChip(text = "Context Turns: ${selectedContext?.turns?.size ?: 0}")
                     StatusPill(
                         label = if (snapshot.edition == AfrinaEdition.MASTER_OWNER) {

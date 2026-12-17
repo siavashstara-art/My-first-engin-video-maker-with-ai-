@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     socialAndFactoryViewModel = socialAndFactoryVm,
                     pipelinesViewModel = pipelinesVm,
                     settingsViewModel = settingsVm,
+                    avatarCustomizationEngine = container.avatarCustomizationEngine,
                 )
             }
         }

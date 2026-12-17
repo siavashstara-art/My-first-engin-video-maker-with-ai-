@@ -1,0 +1,366 @@
+package com.example.afrina.feature.avatar3d
+
+import android.opengl.GLSurfaceView
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.afrina.core.avatar.AvatarCustomizationEngine
+import com.example.afrina.core.avatar.AvatarRepresentationKind
+import com.example.afrina.core.avatar3d.Avatar3DGLRenderer
+import com.example.afrina.core.avatar3d.GlbModelLoader
+import com.example.afrina.core.avatar3d.LoadedGlbModel
+import com.example.afrina.core.i18n.LocalAppLanguage
+import com.example.afrina.core.model.AfrinaPersona
+import com.example.afrina.core.model.AppLanguage
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Afrina3DStudioScreen(
+    engine: AvatarCustomizationEngine,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
+
+    val statesMap by engine.statesFlow.collectAsStateWithLifecycle()
+    var selectedPersona by remember { mutableStateOf(AfrinaPersona.NAFAS) }
+    var multiPersonaScene by remember { mutableStateOf(false) }
+    var inspectLoadedGlb by remember { mutableStateOf(false) }
+    var loadedGlbModel by remember { mutableStateOf<LoadedGlbModel?>(null) }
+    var glbStatusText by remember { mutableStateOf("Loading reference .glb...") }
+    var presetsRefreshTick by remember { mutableIntStateOf(0) }
+
+    val currentState = statesMap[selectedPersona] ?: engine.getState(selectedPersona)!!
+    val allThreeStates = listOfNotNull(
+        statesMap[AfrinaPersona.NAFAS] ?: engine.getState(AfrinaPersona.NAFAS),
+        statesMap[AfrinaPersona.AVA] ?: engine.getState(AfrinaPersona.AVA),
+        statesMap[AfrinaPersona.RADIN] ?: engine.getState(AfrinaPersona.RADIN),
+    )
+    val presets = remember(selectedPersona, presetsRefreshTick) {
+        engine.getPresets(selectedPersona)
+    }
+
+    val renderer = remember { Avatar3DGLRenderer() }
+    var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+    LaunchedEffect(currentState.modelAssetPath) {
+        val result = GlbModelLoader.loadFromAssets(context, currentState.modelAssetPath)
+        result.onSuccess { model ->
+            loadedGlbModel = model
+            glbStatusText = "GLB v${model.gltfVersion}: ${model.totalVertices} verts / ${model.totalTriangles} tris"
+        }.onFailure { err ->
+            loadedGlbModel = null
+            glbStatusText = "GLB unavailable: ${err.message ?: "unknown error"}"
+        }
+    }
+
+    SideEffect {
+        renderer.updateSceneState(
+            selectedState = currentState,
+            allStates = allThreeStates,
+            multiPersona = multiPersonaScene,
+            glbPreview = loadedGlbModel,
+            showGlbPreview = inspectLoadedGlb,
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, glSurfaceViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glSurfaceViewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glSurfaceViewRef?.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            val glView = glSurfaceViewRef
+            glView?.queueEvent { renderer.releaseGlResources() }
+        }
+    }
+
+    val personas = listOf(AfrinaPersona.NAFAS, AfrinaPersona.AVA, AfrinaPersona.RADIN)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(if (isFa) "استودیوی آواتار سه‌بعدی OpenGL ES" else "AFRINA OpenGL ES 3D Studio")
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("avatar3d_back_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            val nextKind = if (currentState.representationKind == AvatarRepresentationKind.HUMAN_PHOTOREALISTIC) {
+                                AvatarRepresentationKind.CARTOON_STYLIZED
+                            } else {
+                                AvatarRepresentationKind.HUMAN_PHOTOREALISTIC
+                            }
+                            engine.setRepresentation(selectedPersona, nextKind)
+                        },
+                        modifier = Modifier.testTag("toggle_representation_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (currentState.representationKind == AvatarRepresentationKind.HUMAN_PHOTOREALISTIC) {
+                                Icons.Default.Face
+                            } else {
+                                Icons.Default.SmartToy
+                            },
+                            contentDescription = "Toggle Human/Cartoon 3D Shader",
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            PrimaryTabRow(selectedTabIndex = personas.indexOf(selectedPersona).coerceAtLeast(0)) {
+                personas.forEach { persona ->
+                    val label = when (persona) {
+                        AfrinaPersona.NAFAS -> if (isFa) "نفس (سرگروه)" else "Nafas"
+                        AfrinaPersona.AVA -> if (isFa) "آوا (مد و زیبایی)" else "Ava"
+                        AfrinaPersona.RADIN -> if (isFa) "رادین (ورزش)" else "Radin"
+                        else -> persona.name
+                    }
+                    Tab(
+                        selected = selectedPersona == persona,
+                        onClick = {
+                            selectedPersona = persona
+                            inspectLoadedGlb = false
+                        },
+                        text = { Text(label, maxLines = 1) },
+                        icon = {
+                            Icon(
+                                imageVector = when (persona) {
+                                    AfrinaPersona.NAFAS -> Icons.Default.AdminPanelSettings
+                                    AfrinaPersona.AVA -> Icons.Default.Style
+                                    AfrinaPersona.RADIN -> Icons.Default.FitnessCenter
+                                    else -> Icons.Default.Person
+                                },
+                                contentDescription = label,
+                            )
+                        },
+                        modifier = Modifier.testTag("persona_tab_${persona.name.lowercase()}"),
+                    )
+                }
+            }
+
+            // Real-Time OpenGL ES 2.0 3D Viewport
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1.1f)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            glSurfaceViewRef?.queueEvent {
+                                renderer.updateCamera(
+                                    yawDeltaDeg = pan.x * 0.35f,
+                                    pitchDeltaDeg = -pan.y * 0.25f,
+                                    zoomFactor = zoom,
+                                )
+                            }
+                        }
+                    },
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        GLSurfaceView(ctx).apply {
+                            setEGLContextClientVersion(2)
+                            setRenderer(renderer)
+                            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                            glSurfaceViewRef = this
+                        }
+                    },
+                    update = { view ->
+                        glSurfaceViewRef = view
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("avatar_gl_surface_view"),
+                )
+
+                // Telemetry Badge
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "${currentState.persona.name} • ${currentState.bodyProportions.buildType} (${currentState.bodyProportions.heightCm}cm)",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        Text(
+                            text = "${currentState.currentOutfit.nameEn} • ${currentState.activeEnvironment.labelEn}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = if (inspectLoadedGlb) glbStatusText else {
+                                val mode = if (currentState.representationKind == AvatarRepresentationKind.HUMAN_PHOTOREALISTIC) {
+                                    "Human Blinn-Phong 3D"
+                                } else {
+                                    "Cartoon Cel 3D"
+                                }
+                                "$mode • ${currentState.animationState.labelEn}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                // Quick Camera & Scene Mode Overlay Bar
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    item {
+                        FilterChip(
+                            selected = multiPersonaScene && !inspectLoadedGlb,
+                            onClick = {
+                                inspectLoadedGlb = false
+                                multiPersonaScene = !multiPersonaScene
+                                glSurfaceViewRef?.queueEvent {
+                                    renderer.setCameraPreset(Avatar3DGLRenderer.CameraPreset.FULL_BODY)
+                                }
+                            },
+                            label = { Text(if (isFa) "صحنه سه‌نفره" else "All 3 Stage") },
+                            leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null) },
+                            modifier = Modifier.testTag("toggle_all3_scene_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = inspectLoadedGlb,
+                            onClick = { inspectLoadedGlb = !inspectLoadedGlb },
+                            label = { Text(if (isFa) "پیش‌نمایش GLB" else "Inspect .GLB") },
+                            leadingIcon = { Icon(Icons.Default.ViewInAr, contentDescription = null) },
+                            modifier = Modifier.testTag("toggle_glb_inspect_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                glSurfaceViewRef?.queueEvent {
+                                    renderer.setCameraPreset(Avatar3DGLRenderer.CameraPreset.FULL_BODY)
+                                }
+                            },
+                            label = { Text(if (isFa) "نمای کامل" else "Full Body") },
+                            leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                glSurfaceViewRef?.queueEvent {
+                                    renderer.setCameraPreset(Avatar3DGLRenderer.CameraPreset.FACE_CLOSEUP)
+                                }
+                            },
+                            label = { Text(if (isFa) "نمای چهره" else "Face Zoom") },
+                            leadingIcon = { Icon(Icons.Default.Face, contentDescription = null) },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                glSurfaceViewRef?.queueEvent {
+                                    renderer.setCameraPreset(Avatar3DGLRenderer.CameraPreset.SIDE_PROFILE)
+                                }
+                            },
+                            label = { Text(if (isFa) "نیم‌رخ" else "Side") },
+                        )
+                    }
+                }
+            }
+
+            // Full 3D Customization Panel
+            Surface(
+                tonalElevation = 3.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.95f),
+            ) {
+                Avatar3DCustomizationPanel(
+                    engine = engine,
+                    selectedPersona = selectedPersona,
+                    currentState = currentState,
+                    presets = presets,
+                    isFa = isFa,
+                    onRefreshPresets = { presetsRefreshTick++ },
+                )
+            }
+        }
+    }
+}

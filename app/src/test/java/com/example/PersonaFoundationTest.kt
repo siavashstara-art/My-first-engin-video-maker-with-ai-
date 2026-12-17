@@ -138,12 +138,12 @@ class PersonaFoundationTest {
     @Test
     fun `four personas have distinct identities roles configs and share one central router`() = runTest {
         val profiles = PersonaCatalog.defaultProfiles()
-        assertEquals(4, profiles.size)
+        assertEquals(AfrinaPersona.entries.size, profiles.size)
         assertEquals(
-            setOf("Architect", "Builder", "Companion", "Guardian"),
+            setOf("Nafas", "Ava", "Radin", "Architect", "Builder", "Companion", "Guardian"),
             profiles.values.map { it.canonicalName }.toSet(),
         )
-        assertEquals(4, profiles.values.map { it.systemInstructions }.toSet().size)
+        assertEquals(AfrinaPersona.entries.size, profiles.values.map { it.systemInstructions }.toSet().size)
 
         val guardian = profiles.getValue(AfrinaPersona.GUARDIAN_SENTINEL)
         assertEquals(GenderPresentation.MALE, guardian.genderPresentation)
@@ -168,7 +168,7 @@ class PersonaFoundationTest {
         }
 
         val recordedLedger = repo.observeUsageLedger().first()
-        assertEquals(4, recordedLedger.size)
+        assertEquals(AfrinaPersona.entries.size, recordedLedger.size)
         assertEquals(AfrinaPersona.entries.toSet(), recordedLedger.map { it.persona }.toSet())
     }
 

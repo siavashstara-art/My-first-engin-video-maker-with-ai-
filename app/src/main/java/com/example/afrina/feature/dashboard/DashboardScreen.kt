@@ -69,6 +69,7 @@ fun DashboardScreen(
     onNavigateProjects: () -> Unit,
     onNavigateAgents: () -> Unit,
     onNavigatePipelines: () -> Unit,
+    onNavigateAvatar3D: () -> Unit = {},
     modifier: Modifier = Modifier,
     onMicPermissionResult: (Boolean) -> Unit = {},
     onStartVoiceListening: () -> Unit = {},
@@ -176,6 +177,36 @@ fun DashboardScreen(
                             .clickable(onClick = onNavigatePipelines)
                             .testTag("kpi_sandboxes"),
                     )
+                }
+            }
+        }
+
+        // 3.5 Real-Time 3D Avatar Studio (Nafas + Ava + Radin)
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .clickable(onClick = onNavigateAvatar3D)
+                    .testTag("avatar_3d_card"),
+                highlightColor = AfrinaPalette.BronzeSimulated,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AFRINA Real-Time 3D Avatar Studio", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Interactive 3D rendering engine for Nafas, Ava, and Radin with real wardrobes and privacy filters.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = onNavigateAvatar3D) {
+                        Text("Launch 3D")
+                    }
                 }
             }
         }

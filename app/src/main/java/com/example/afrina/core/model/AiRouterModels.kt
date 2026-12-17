@@ -6,6 +6,24 @@ enum class AfrinaPersona(
     val focusEn: String,
     val focusFa: String,
 ) {
+    NAFAS(
+        titleEn = "Nafas Persona",
+        titleFa = "شخصیت نفس",
+        focusEn = "Operational leadership, task delegation, coding, architecture, software execution",
+        focusFa = "رهبری عملیاتی، تقسیم وظایف، کدنویسی، معماری و اجرای نرم‌افزار",
+    ),
+    AVA(
+        titleEn = "Ava Persona",
+        titleFa = "شخصیت آوا",
+        focusEn = "Fashion, modeling, beauty, fitness, herbal, language, tech education, media",
+        focusFa = "مدلینگ، زیبایی، فیتنس، گیاهان دارویی، آموزش زبان، فناوری و رسانه",
+    ),
+    RADIN(
+        titleEn = "Radin Persona",
+        titleFa = "شخصیت رادین",
+        focusEn = "Bodybuilding, barber/grooming, male modeling, clothing, language, social support",
+        focusFa = "بدنسازی، آرایشگری، مدلینگ مردانه، پوشاک، زبان و حمایت اجتماعی",
+    ),
     ARCHITECT_STRATEGIST(
         titleEn = "Architect Persona",
         titleFa = "شخصیت معمار",
