@@ -135,6 +135,8 @@ private class AfrinaViewModelFactory(
                 ttsOutputPort = container.androidTextToSpeechOutputPort,
                 sttEngine = container.androidSpeechToTextEngine,
                 context = container.appContext,
+                nafasAiFactoryEngine = container.nafasAiFactoryEngine,
+                nafasSpecialistCoordinator = container.nafasSpecialistCoordinator,
             ) as T
 
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

@@ -32,6 +32,83 @@ data class BackendAuthResponse(
     val expiresInSeconds: Long = 0L,
     val role: String = "",
     val subjectId: String = "",
+    val editionTier: String = "BASIC",
+    val maxContentRating: String = "RATING_12_PLUS",
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendGovernanceEvalRequest(
+    val action: String,
+    val targetTenantId: String? = null,
+    val targetPath: String? = null,
+    val employerApproved: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendGovernanceEvalResponse(
+    val allowed: Boolean = false,
+    val actorEditionTier: String = "",
+    val maxContentRating: String = "",
+    val reason: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendFactoryOrderRequest(
+    val customerId: String,
+    val brandName: String,
+    val editionTier: String,
+    val personaName: String = "Nafas",
+    val avatarModelAssetPath: String = "avatars/test_reference_avatar.glb",
+    val voiceProfile: String = "fa-ir-nafas",
+    val allowedCapabilities: List<String> = listOf("chat", "content", "audio"),
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendFactoryOrderResponse(
+    val orderId: String = "",
+    val customerId: String = "",
+    val brandName: String = "",
+    val editionTier: String = "",
+    val maxContentRating: String = "",
+    val tenantNamespace: String = "",
+    val primaryAppId: String = "",
+    val status: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendClientProjectRequest(
+    val name: String,
+    val projectType: String,
+    val repositoryUrlOrSlug: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendClientProjectResponse(
+    val projectId: String = "",
+    val ownerTenantId: String = "",
+    val name: String = "",
+    val projectType: String = "",
+    val currentRevision: Int = 0,
+    val rollbackSupported: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendAiChatRequest(
+    val prompt: String,
+    val domain: String = "GENERAL",
+    val requestedContentRating: String = "RATING_12_PLUS",
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendAiJobResponse(
+    val jobId: String = "",
+    val status: String = "",
+    val providerId: String = "",
+    val modelId: String = "",
+    val contentRatingApplied: String = "",
+    val outputPreview: String? = null,
+    val downloadUrl: String? = null,
+    val failureReason: String? = null,
 )
 
 /**
@@ -45,6 +122,14 @@ class ControlPlaneBackendClient(
     private val healthAdapter = moshi.adapter(BackendHealthResponse::class.java)
     private val loginReqAdapter = moshi.adapter(BackendLoginRequest::class.java)
     private val authRespAdapter = moshi.adapter(BackendAuthResponse::class.java)
+    private val govReqAdapter = moshi.adapter(BackendGovernanceEvalRequest::class.java)
+    private val govRespAdapter = moshi.adapter(BackendGovernanceEvalResponse::class.java)
+    private val orderReqAdapter = moshi.adapter(BackendFactoryOrderRequest::class.java)
+    private val orderRespAdapter = moshi.adapter(BackendFactoryOrderResponse::class.java)
+    private val projectReqAdapter = moshi.adapter(BackendClientProjectRequest::class.java)
+    private val projectRespAdapter = moshi.adapter(BackendClientProjectResponse::class.java)
+    private val chatReqAdapter = moshi.adapter(BackendAiChatRequest::class.java)
+    private val jobRespAdapter = moshi.adapter(BackendAiJobResponse::class.java)
 
     suspend fun checkHealth(baseUrl: String): Result<BackendHealthResponse> = withContext(Dispatchers.IO) {
         val normalized = normalizeUrl(baseUrl)
@@ -72,7 +157,7 @@ class ControlPlaneBackendClient(
             val payload = loginReqAdapter.toJson(BackendLoginRequest(email.trim(), password))
             val req = Request.Builder()
                 .url("$normalized/v1/auth/login")
-                .post(payload.toRequestBody("application/json".toMediaType()))
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -84,6 +169,117 @@ class ControlPlaneBackendClient(
         }
     }
 
+    suspend fun evaluateGovernance(
+        baseUrl: String,
+        accessToken: String,
+        request: BackendGovernanceEvalRequest,
+    ): Result<BackendGovernanceEvalResponse> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/governance/evaluate",
+        accessToken = accessToken,
+        apiKey = null,
+        jsonBody = govReqAdapter.toJson(request),
+        parser = { govRespAdapter.fromJson(it) },
+    )
+
+    suspend fun createFactoryOrder(
+        baseUrl: String,
+        accessToken: String,
+        request: BackendFactoryOrderRequest,
+    ): Result<BackendFactoryOrderResponse> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/factory/orders",
+        accessToken = accessToken,
+        apiKey = null,
+        jsonBody = orderReqAdapter.toJson(request),
+        parser = { orderRespAdapter.fromJson(it) },
+    )
+
+    suspend fun createClientProject(
+        baseUrl: String,
+        accessToken: String,
+        request: BackendClientProjectRequest,
+    ): Result<BackendClientProjectResponse> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/client-dev/projects",
+        accessToken = accessToken,
+        apiKey = null,
+        jsonBody = projectReqAdapter.toJson(request),
+        parser = { projectRespAdapter.fromJson(it) },
+    )
+
+    suspend fun submitAiChatWithApiKey(
+        baseUrl: String,
+        apiKey: String,
+        request: BackendAiChatRequest,
+    ): Result<BackendAiJobResponse> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/ai/chat",
+        accessToken = null,
+        apiKey = apiKey,
+        jsonBody = chatReqAdapter.toJson(request),
+        parser = { jobRespAdapter.fromJson(it) },
+    )
+
+    suspend fun fetchJobStatus(
+        baseUrl: String,
+        accessToken: String?,
+        apiKey: String?,
+        jobId: String,
+    ): Result<BackendAiJobResponse> = withContext(Dispatchers.IO) {
+        val normalized = normalizeUrl(baseUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("آدرس سرور بک‌اند نامعتبر است."))
+        runCatching {
+            val builder = Request.Builder().url("$normalized/v1/jobs/${jobId.trim()}").get()
+            applyCredentials(builder, accessToken, apiKey)
+            okHttpClient.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("خطا در وضعیت کار هوش مصنوعی (HTTP ${resp.code})")
+                }
+                val body = resp.body?.string().orEmpty()
+                jobRespAdapter.fromJson(body) ?: throw IllegalStateException("پاسخ کار نامعتبر است.")
+            }
+        }
+    }
+
+    private suspend fun <T> postAuthorizedJson(
+        baseUrl: String,
+        path: String,
+        accessToken: String?,
+        apiKey: String?,
+        jsonBody: String,
+        parser: (String) -> T?,
+    ): Result<T> = withContext(Dispatchers.IO) {
+        val normalized = normalizeUrl(baseUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("آدرس سرور بک‌اند نامعتبر است."))
+        runCatching {
+            val builder = Request.Builder()
+                .url("$normalized$path")
+                .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+            applyCredentials(builder, accessToken, apiKey)
+            okHttpClient.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("خطای درخواست به $path (HTTP ${resp.code})")
+                }
+                val body = resp.body?.string().orEmpty()
+                parser(body) ?: throw IllegalStateException("پاسخ نامعتبر از $path")
+            }
+        }
+    }
+
+    private fun applyCredentials(
+        builder: Request.Builder,
+        accessToken: String?,
+        apiKey: String?,
+    ) {
+        if (!accessToken.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer ${accessToken.trim()}")
+        }
+        if (!apiKey.isNullOrBlank()) {
+            builder.header("X-Afrina-Api-Key", apiKey.trim())
+        }
+    }
+
     private fun normalizeUrl(raw: String): String? {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isBlank()) return null
@@ -91,5 +287,9 @@ class ControlPlaneBackendClient(
             return null
         }
         return trimmed
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json".toMediaType()
     }
 }

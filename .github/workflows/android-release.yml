@@ -29,81 +29,99 @@ jobs:
       - name: Grant execute permission for Gradle wrapper
         run: chmod +x gradlew
 
-      - name: Decode Release Keystore (if secret provided)
+      - name: Decode Release Keystore (requires all 4 release signing secrets)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        if: env.ANDROID_KEYSTORE_BASE64 != ''
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
         run: |
           echo "Decoding release keystore from base64 secret..."
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+          keytool -list -keystore "${{ github.workspace }}/my-upload-key.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
           echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> $GITHUB_ENV
-          echo "STORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
-          echo "KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> $GITHUB_ENV
-          echo "KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> $GITHUB_ENV
+          echo "STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> $GITHUB_ENV
+          echo "KEY_ALIAS=$ANDROID_KEY_ALIAS" >> $GITHUB_ENV
+          echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> $GITHUB_ENV
           echo "SIGNING_STATUS=CONFIGURED_SIGNED" >> $GITHUB_ENV
 
-      - name: Set Unsigned/Fallback Signing Status
+      - name: Mark Release Signing Unavailable (Never Fallback to Debug Keystore)
         env:
           SIGNING_STATUS: ${{ env.SIGNING_STATUS }}
         if: env.SIGNING_STATUS == ''
         run: |
-          echo "No release keystore secret found. Building with debug/fallback signing."
-          echo "SIGNING_STATUS=NOT_CONFIGURED_DEBUG_FALLBACK" >> $GITHUB_ENV
+          echo "::warning::Release signing secrets missing. Skipping Release APK/AAB packaging — debug keystore fallback is strictly forbidden for release builds."
+          echo "SIGNING_STATUS=NOT_CONFIGURED_RELEASE_SKIPPED" >> $GITHUB_ENV
 
-      - name: Ensure Debug Keystore Exists
+      - name: Ensure Debug Keystore Exists (Debug Builds & Tests Only)
         run: |
           if [ ! -f "debug.keystore" ]; then
-            echo "Generating debug.keystore for CI runner..."
+            echo "Generating debug.keystore for debug builds and unit tests only..."
             keytool -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
           fi
 
-      - name: Run Backend & Android Unit Tests (Robolectric & JVM)
+      - name: Run Backend & Android Unit Tests (JVM & Robolectric)
         run: ./gradlew :backend:test :app:testDebugUnitTest --continue
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
-      - name: Build Release APK
+      - name: Build Release APK (Signed Only)
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         run: ./gradlew :app:assembleRelease
 
-      - name: Build Release App Bundle (AAB)
+      - name: Build Release App Bundle (Signed Only)
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         run: ./gradlew :app:bundleRelease
 
-      - name: Verify Artifacts Existence and Non-Zero Size
+      - name: Verify Debug APK Artifact
         run: |
-          echo "Verifying build outputs..."
           ls -la app/build/outputs/apk/debug/app-debug.apk
-          ls -la app/build/outputs/apk/release/
-          ls -la app/build/outputs/bundle/release/
-          
-          # Assert non-zero sizes
-          find app/build/outputs -name "*.apk" -o -name "*.aab" | while read file; do
-            size=$(wc -c < "$file")
-            echo "Found artifact: $file ($size bytes)"
-            if [ "$size" -le 1000 ]; then
-              echo "Error: Artifact $file is suspiciously small ($size bytes)."
-              exit 1
-            fi
-          done
+          debug_size=$(wc -c < "app/build/outputs/apk/debug/app-debug.apk")
+          if [ "$debug_size" -le 1000 ]; then
+            echo "Error: Debug APK is suspiciously small ($debug_size bytes)."
+            exit 1
+          fi
+
+      - name: Verify Signed Release APK & AAB Signatures
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
+        run: |
+          release_apk_path=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          release_aab_path=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          test -s "$release_apk_path"
+          test -s "$release_aab_path"
+          jarsigner -verify -strict "$release_aab_path"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$release_apk_path"
+          else
+            jarsigner -verify -strict "$release_apk_path"
+          fi
 
       - name: Generate Build Summary
         run: |
           mkdir -p build-reports
           debug_apk_size=$(wc -c < "app/build/outputs/apk/debug/app-debug.apk")
-          release_apk_path=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          release_aab_path=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
-          
+          if [ "${{ env.SIGNING_STATUS }}" = "CONFIGURED_SIGNED" ]; then
+            release_apk_name=$(basename "$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)")
+            release_aab_name=$(basename "$(find app/build/outputs/bundle/release -name '*.aab' | head -n 1)")
+          else
+            release_apk_name="SKIPPED_NO_RELEASE_KEYSTORE"
+            release_aab_name="SKIPPED_NO_RELEASE_KEYSTORE"
+          fi
+
           cat << EOF > build-reports/build-summary.md
           # AFRINA Build Summary
-          
+
           - **Commit SHA:** \`${{ github.sha }}\`
           - **Branch:** \`${{ github.ref_name }}\`
           - **Timestamp:** $(date -u +"%Y-%m-%d %H:%M:%S UTC")
-          - **Test Results:** PASSED (Unit & Robolectric tests)
+          - **Test Results:** PASSED (:backend:test & :app:testDebugUnitTest)
           - **Signing Status:** \`${{ env.SIGNING_STATUS }}\`
           - **Debug APK:** \`app-debug.apk\` ($debug_apk_size bytes)
-          - **Release APK:** \`$(basename "$release_apk_path")\`
-          - **Release AAB:** \`$(basename "$release_aab_path")\`
+          - **Release APK:** \`$release_apk_name\`
+          - **Release AAB:** \`$release_aab_name\`
           EOF
           cat build-reports/build-summary.md
 
@@ -114,14 +132,16 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
 
-      - name: Upload Release APK Artifact
+      - name: Upload Release APK Artifact (Signed Only)
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         uses: actions/upload-artifact@v4
         with:
           name: AFRINA-release-APK
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
 
-      - name: Upload Release AAB Artifact
+      - name: Upload Release AAB Artifact (Signed Only)
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         uses: actions/upload-artifact@v4
         with:
           name: AFRINA-release-AAB

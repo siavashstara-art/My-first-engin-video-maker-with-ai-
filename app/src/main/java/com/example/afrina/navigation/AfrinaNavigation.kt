@@ -419,6 +419,10 @@ fun AfrinaRootShell(
                                                 onStopCreatorVocalRecording = socialAndFactoryViewModel::stopCreatorVocalRecording,
                                                 onSynthesizeStudioDubbing = socialAndFactoryViewModel::synthesizeStudioDubbing,
                                                 onAuditMusicCopyright = socialAndFactoryViewModel::auditMusicCopyrightForJob,
+                                                onCreateWhiteLabelTwinOrder = socialAndFactoryViewModel::createWhiteLabelTwinOrder,
+                                                onCreateEnterpriseClientProject = socialAndFactoryViewModel::createEnterpriseClientProject,
+                                                onRunNafasSpecialistQuery = socialAndFactoryViewModel::runNafasSpecialistDomainQuery,
+                                                onCreateSalesReel60s = socialAndFactoryViewModel::createSalesReel60s,
                                             )
                                         }
                                         1 -> {

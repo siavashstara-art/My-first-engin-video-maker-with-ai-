@@ -263,6 +263,62 @@ class AfrinaContentFactoryEngine(
         )
     }
 
+    suspend fun createSalesReel60s(
+        actor: UapsActorContext,
+        targetTenantId: String,
+        productOrServiceName: String,
+        offerHighlight: String = "",
+        callToAction: String = "همین الان عدد ۱ را دایرکت بفرست یا از لینک بیو سفارش بده!",
+        targetPlatform: SocialPlatform = SocialPlatform.INSTAGRAM,
+        productionMode: ProductionMode = ProductionMode.PURE_AI_GENERATION,
+        selectedAssetIds: List<String> = emptyList(),
+        localImageUriStrings: List<String> = emptyList(),
+        publishingMode: PublishingMode = PublishingMode.APPROVAL,
+        commercialPublishingRequested: Boolean = true,
+        autoSynthesizeDubbing: Boolean = false,
+        renderLocalMp4IfImagesPresent: Boolean = true,
+    ): Result<ContentFactoryJob> {
+        val cleanProduct = productOrServiceName.trim().ifBlank { "محصول ویژه آفرینا" }
+        val cleanOffer = offerHighlight.trim()
+        val cleanCta = callToAction.trim().ifBlank { "همین الان عدد ۱ را دایرکت بفرست یا از لینک بیو سفارش بده!" }
+        val fullPrompt = buildString {
+            append("ساخت ریلز فروش ۶۰ ثانیه‌ای برای $cleanProduct")
+            if (cleanOffer.isNotBlank()) {
+                append(" با پیشنهاد ویژه: $cleanOffer")
+            }
+            append(" | CTA: $cleanCta")
+        }
+        val effectiveMode = if (selectedAssetIds.isNotEmpty() && productionMode == ProductionMode.PURE_AI_GENERATION) {
+            ProductionMode.HYBRID_PRODUCTION
+        } else {
+            productionMode
+        }
+        val jobRes = runProductionPipeline(
+            actor = actor,
+            targetTenantId = targetTenantId,
+            title = cleanProduct,
+            userPrompt = fullPrompt,
+            targetPlatform = targetPlatform,
+            deliverableType = ContentDeliverableType.SALES_REEL_60S,
+            productionMode = effectiveMode,
+            publishingMode = publishingMode,
+            selectedAssetIds = selectedAssetIds,
+            localImageUriStrings = localImageUriStrings,
+            targetDurationSeconds = 60,
+            toneDial = 0.88f,
+            commercialPublishingRequested = commercialPublishingRequested,
+            renderLocalMp4IfImagesPresent = renderLocalMp4IfImagesPresent,
+            salesOfferHighlight = cleanOffer.takeIf { it.isNotBlank() },
+            salesCtaText = cleanCta,
+        )
+        if (jobRes.isFailure || !autoSynthesizeDubbing || context == null) {
+            return jobRes
+        }
+        val job = jobRes.getOrThrow()
+        val dubRes = synthesizeStudioDubbing(actor, job.jobId)
+        return if (dubRes.isSuccess) dubRes else jobRes
+    }
+
     suspend fun runProductionPipeline(
         actor: UapsActorContext,
         targetTenantId: String,
@@ -278,6 +334,8 @@ class AfrinaContentFactoryEngine(
         toneDial: Float = 0.55f,
         commercialPublishingRequested: Boolean = true,
         renderLocalMp4IfImagesPresent: Boolean = true,
+        salesOfferHighlight: String? = null,
+        salesCtaText: String? = null,
     ): Result<ContentFactoryJob> {
         if (emergencyControl.isPublishingSuspendedFor(targetTenantId) &&
             publishingMode == PublishingMode.AUTHORIZED_AUTOMATION
@@ -376,6 +434,8 @@ class AfrinaContentFactoryEngine(
             productionMode = productionMode,
             targetDurationSeconds = targetDurationSeconds,
             toneDial = toneDial,
+            salesOfferHighlight = salesOfferHighlight,
+            salesCtaText = salesCtaText,
         )
         val (scriptPlan, origin) = director.createScriptAndStoryboard(
             command = command,
@@ -979,7 +1039,7 @@ class AfrinaContentFactoryEngine(
         job: ContentFactoryJob,
     ): List<String> {
         val script = job.scriptPlan ?: return emptyList()
-        val scenes = script.scenes.take(5).ifEmpty {
+        val scenes = script.scenes.take(com.example.afrina.core.video.VideoExportLimits.MAX_IMAGES).ifEmpty {
             listOf(
                 SceneSegmentSpec(
                     sceneIndex = 1,
@@ -1005,7 +1065,12 @@ class AfrinaContentFactoryEngine(
             intArrayOf(Color.parseColor("#1B1917"), Color.parseColor("#3A2B1D")),
         )
 
+        var elapsedSec = 0L
         return scenes.mapIndexedNotNull { idx, scene ->
+            val segSec = (scene.durationMs / 1_000L).coerceAtLeast(1L)
+            val startSec = elapsedSec
+            val endSec = elapsedSec + segSec
+            elapsedSec = endSec
             runCatching {
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
@@ -1019,8 +1084,13 @@ class AfrinaContentFactoryEngine(
                     color = Color.parseColor("#E69F73")
                     textSize = if (isPortrait) 30f else 26f
                 }
+                val timeRangeTag = if (job.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                    " • ${startSec}s-${endSec}s / 60s"
+                } else {
+                    ""
+                }
                 canvas.drawText(
-                    "AFRINA • ${job.deliverableType.displayNameEn} • ${idx + 1}/${scenes.size}",
+                    "AFRINA • ${job.deliverableType.displayNameEn} • ${idx + 1}/${scenes.size}$timeRangeTag",
                     48f,
                     90f,
                     badgePaint,
@@ -1052,6 +1122,22 @@ class AfrinaContentFactoryEngine(
                 canvas.translate(48f, if (isPortrait) 480f else 310f)
                 bodyLayout.draw(canvas)
                 canvas.restore()
+
+                if (job.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                    val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.parseColor("#F5C27D")
+                        textSize = if (isPortrait) 28f else 24f
+                        isFakeBoldText = true
+                    }
+                    val footerLayout = StaticLayout.Builder
+                        .obtain(script.callToActionFa, 0, script.callToActionFa.length, footerPaint, w - 96)
+                        .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                        .build()
+                    canvas.save()
+                    canvas.translate(48f, if (isPortrait) 980f else 560f)
+                    footerLayout.draw(canvas)
+                    canvas.restore()
+                }
 
                 val outFile = java.io.File(dir, "slide_${idx + 1}.png")
                 outFile.outputStream().use { fos ->
@@ -1203,6 +1289,14 @@ class AfrinaContentFactoryEngine(
         val parsedPlatform = runCatching { SocialPlatform.valueOf(targetPlatform) }.getOrDefault(SocialPlatform.INSTAGRAM)
         val restoredScript = scriptSummaryText?.let { summary ->
             val lines = summary.split("\n").filter { it.isNotBlank() }
+            val restoredPerSceneMs = if (lines.isNotEmpty()) {
+                ((delType.defaultDurationSeconds * 1_000L) / lines.size).coerceIn(
+                    com.example.afrina.core.video.VideoExportLimits.MIN_IMAGE_DURATION_MS,
+                    com.example.afrina.core.video.VideoExportLimits.MAX_IMAGE_DURATION_MS,
+                )
+            } else {
+                4_000L
+            }
             OriginalScriptAndStoryboard(
                 originalTitle = title,
                 contentConcept = title,
@@ -1215,11 +1309,11 @@ class AfrinaContentFactoryEngine(
                 scenes = lines.mapIndexed { idx, line ->
                     SceneSegmentSpec(
                         sceneIndex = idx + 1,
-                        sceneTitle = "صحنه ${idx + 1}",
+                        sceneTitle = line.substringBefore(": ").ifBlank { "صحنه ${idx + 1}" },
                         narrationLineFa = line.substringAfter(": ").ifBlank { line },
                         visualDirection = "نمای بازیابی‌شده",
                         soundDirection = "نرمال",
-                        durationMs = 4_000L,
+                        durationMs = restoredPerSceneMs,
                         sourceAssetId = null,
                         requiresAiGeneration = true,
                     )

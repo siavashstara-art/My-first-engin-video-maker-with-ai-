@@ -110,6 +110,16 @@ fun FreeFirstRouterPanel(
 
             Spacer(Modifier.height(12.dp))
             Text(
+                text = if (isFa) {
+                    "هویت عملیاتی یکپارچه: نفس (NAFAS) — سایر گزینه‌ها ماژول‌های تخصصی و دارایی‌های محفوظ تحت نظارت نفس هستند."
+                } else {
+                    "Unified Primary Identity: NAFAS — specialist presets and internal engines run under NAFAS governance."
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
                 text = strings.routerPersonaLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,

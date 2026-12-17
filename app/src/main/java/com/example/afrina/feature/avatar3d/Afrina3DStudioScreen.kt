@@ -138,7 +138,7 @@ fun Afrina3DStudioScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (isFa) "استودیوی آواتار سه‌بعدی OpenGL ES" else "AFRINA OpenGL ES 3D Studio")
+                    Text(if (isFa) "استودیوی ۳بعدی نفس (دارایی‌های یکپارچه)" else "NAFAS Unified 3D Studio (OpenGL ES)")
                 },
                 navigationIcon = {
                     IconButton(
@@ -181,9 +181,9 @@ fun Afrina3DStudioScreen(
             PrimaryTabRow(selectedTabIndex = personas.indexOf(selectedPersona).coerceAtLeast(0)) {
                 personas.forEach { persona ->
                     val label = when (persona) {
-                        AfrinaPersona.NAFAS -> if (isFa) "نفس (سرگروه)" else "Nafas"
-                        AfrinaPersona.AVA -> if (isFa) "آوا (مد و زیبایی)" else "Ava"
-                        AfrinaPersona.RADIN -> if (isFa) "رادین (ورزش)" else "Radin"
+                        AfrinaPersona.NAFAS -> if (isFa) "نفس (دستیار اصلی)" else "Nafas (Unified)"
+                        AfrinaPersona.AVA -> if (isFa) "پریست مد و زیبایی" else "Beauty Preset (Ava)"
+                        AfrinaPersona.RADIN -> if (isFa) "پریست فیتنس و استایل" else "Fitness Preset (Radin)"
                         else -> persona.name
                     }
                     Tab(

@@ -29,6 +29,14 @@ enum class ContentDeliverableType(
         defaultDurationSeconds = 30,
         formatLabel = "Reels 9:16",
     ),
+    SALES_REEL_60S(
+        displayNameEn = "60s Sales Reel (9:16)",
+        displayNameFa = "ریلز فروش ۶۰ ثانیه‌ای (۹:۱۶)",
+        defaultPlatform = SocialPlatform.INSTAGRAM,
+        orientation = VideoOrientation.PORTRAIT_720P,
+        defaultDurationSeconds = 60,
+        formatLabel = "Sales Reel 60s 9:16",
+    ),
     STORY(
         displayNameEn = "Story (9:16 • 15s)",
         displayNameFa = "استوری (۹:۱۶ • ۱۵ ثانیه)",
@@ -72,6 +80,8 @@ data class VoiceTextContentCommand(
     val targetDurationSeconds: Int,
     val toneDial: Float,
     val isVoiceInput: Boolean = false,
+    val salesOfferHighlight: String? = null,
+    val salesCtaText: String? = null,
 )
 
 enum class AssetMediaKind {

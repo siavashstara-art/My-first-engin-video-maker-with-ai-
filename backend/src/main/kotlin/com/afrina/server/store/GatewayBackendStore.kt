@@ -12,6 +12,8 @@ import com.afrina.server.models.BootstrapOwnerRequest
 import com.afrina.server.models.BootstrapOwnerResponse
 import com.afrina.server.models.CapabilityStatusSummary
 import com.afrina.server.models.CapabilityType
+import com.afrina.server.models.ContentRating
+import com.afrina.server.models.EditionTier
 import com.afrina.server.models.HealthStatusResponse
 import com.afrina.server.models.LoginRequest
 import com.afrina.server.models.LogoutResponse
@@ -124,6 +126,8 @@ private data class StoredUser(
     val email: String,
     val displayName: String,
     val role: Role,
+    val editionTier: EditionTier = if (role == Role.OWNER) EditionTier.FOUNDER_MASTER else EditionTier.BASIC,
+    val tenantId: String = userId,
     val saltHex: String,
     val passwordHashHex: String,
     val status: String,
@@ -185,6 +189,8 @@ class GatewayBackendStore(
             email = req.email.trim().lowercase(),
             displayName = req.displayName.trim(),
             role = Role.OWNER,
+            editionTier = EditionTier.FOUNDER_MASTER,
+            tenantId = "tenant-founder-master",
             saltHex = salt,
             passwordHashHex = hash,
             status = "ACTIVE",
@@ -199,12 +205,14 @@ class GatewayBackendStore(
             appId = appId,
             name = req.defaultAppName.ifBlank { "AFRINA Android Core Client" },
             ownerUserId = userId,
+            tenantId = user.tenantId,
+            editionTier = EditionTier.FOUNDER_MASTER,
+            maxContentRating = ContentRating.RATING_18_PLUS,
             status = ApplicationStatus.ACTIVE,
-            allowedCapabilities = listOf(
-                CapabilityType.IMAGE_GENERATION,
-                CapabilityType.CLOUD_GENERATIVE_VIDEO,
-            ),
+            allowedCapabilities = CapabilityType.entries.toList(),
             rateLimitPerMinute = config.appRateLimitPerMinute,
+            dailyQuota = 100_000,
+            monthlyQuota = 2_000_000,
             callerUserId = userId,
             callerRole = Role.OWNER,
             createdAtEpochMs = now,
@@ -228,7 +236,42 @@ class GatewayBackendStore(
         )
     }
 
-    fun registerStandardUser(email: String, displayName: String, password: String): UserSummary {
+    fun registerStandardUser(email: String, displayName: String, password: String): UserSummary =
+        registerUserWithTier(email, displayName, password, Role.USER, EditionTier.BASIC)
+
+    fun registerDeveloper(
+        email: String,
+        displayName: String,
+        password: String,
+        editionTier: EditionTier = EditionTier.BASIC,
+    ): UserSummary {
+        if (editionTier == EditionTier.FOUNDER_MASTER) {
+            throw AuthorizationException("Cannot register a FOUNDER_MASTER developer via public developer signup.")
+        }
+        return registerUserWithTier(email, displayName, password, Role.DEVELOPER, editionTier)
+    }
+
+    fun registerCustomerTenantUser(
+        email: String,
+        displayName: String,
+        password: String,
+        editionTier: EditionTier,
+        tenantId: String,
+    ): UserSummary {
+        if (editionTier == EditionTier.FOUNDER_MASTER) {
+            throw AuthorizationException("Customer tenants cannot hold FOUNDER_MASTER tier.")
+        }
+        return registerUserWithTier(email, displayName, password, Role.USER, editionTier, tenantId)
+    }
+
+    private fun registerUserWithTier(
+        email: String,
+        displayName: String,
+        password: String,
+        role: Role,
+        editionTier: EditionTier,
+        explicitTenantId: String? = null,
+    ): UserSummary {
         validateEmailAndPassword(email, password)
         val normalized = email.trim().lowercase()
         if (usersByEmail.containsKey(normalized)) {
@@ -238,11 +281,14 @@ class GatewayBackendStore(
         val userId = "usr-${UUID.randomUUID().toString().take(8)}"
         val salt = PasswordHasher.generateSaltHex()
         val hash = PasswordHasher.hashPassword(password, salt)
+        val resolvedTenantId = explicitTenantId?.takeIf { it.isNotBlank() } ?: userId
         val user = StoredUser(
             userId = userId,
             email = normalized,
             displayName = displayName.trim().ifBlank { "AFRINA User" },
-            role = Role.USER,
+            role = role,
+            editionTier = editionTier,
+            tenantId = resolvedTenantId,
             saltHex = salt,
             passwordHashHex = hash,
             status = "ACTIVE",
@@ -250,18 +296,23 @@ class GatewayBackendStore(
         )
         usersByEmail[normalized] = user
         usersById[userId] = user
-        appendAudit(userId, Role.USER.name, "USER_REGISTERED", normalized, "ACTIVE")
+        appendAudit(userId, role.name, "USER_REGISTERED_${editionTier.name}", normalized, "ACTIVE")
         return user.toSummary()
     }
 
-    fun login(req: LoginRequest, appId: String = "app-founder-core"): AuthTokenResponse {
+    fun login(req: LoginRequest, appId: String? = null): AuthTokenResponse {
         val user = usersByEmail[req.email.trim().lowercase()]
             ?: throw AuthenticationException("Invalid credentials.")
         if (!PasswordHasher.verifyPassword(req.password, user.saltHex, user.passwordHashHex)) {
             appendAudit(user.userId, user.role.name, "LOGIN_FAILED", user.email, "INVALID_PASSWORD")
             throw AuthenticationException("Invalid credentials.")
         }
-        return issueTokenPair(user, appId)
+        val resolvedAppId = when {
+            user.role == Role.OWNER -> appId ?: "app-founder-core"
+            !appId.isNullOrBlank() && appId != "app-founder-core" -> appId
+            else -> appsById.values.firstOrNull { it.ownerUserId == user.userId }?.appId ?: "app-${user.tenantId}"
+        }
+        return issueTokenPair(user, resolvedAppId)
     }
 
     fun refresh(req: RefreshTokenRequest): AuthTokenResponse {
@@ -1113,4 +1164,52 @@ class GatewayBackendStore(
         status = status,
         createdAtEpochMs = createdAtEpochMs,
     )
+
+    internal fun nowMs(): Long = clockEpochMs()
+
+    internal fun signingSecret(): ByteArray = config.tokenSigningSecret
+
+    internal fun findUserSummary(userId: String): UserSummary? = usersById[userId]?.toSummary()
+
+    internal fun userEditionTier(userId: String): EditionTier = usersById[userId]?.editionTier ?: EditionTier.BASIC
+
+    internal fun userTenantId(userId: String): String = usersById[userId]?.tenantId ?: userId
+
+    internal fun putApplication(app: ApplicationSummary) {
+        appsById[app.appId] = app
+    }
+
+    internal fun getApplication(appId: String): ApplicationSummary? = appsById[appId]
+
+    internal fun listApplications(): List<ApplicationSummary> = appsById.values.toList()
+
+    internal fun recordGatewayAudit(actorUserId: String, actorRole: String, action: String, target: String, outcome: String) {
+        appendAudit(actorUserId, actorRole, action, target, outcome)
+    }
+
+    internal fun recordFactoryOrPlatformUniversalAudit(
+        actorId: String,
+        actorRole: UapsAuthorityRole,
+        targetSubject: String,
+        platform: String,
+        resource: String,
+        operation: String,
+        decision: String,
+        grantedScope: String?,
+        result: String,
+        projectId: String? = null,
+    ) {
+        recordUniversalAudit(
+            actorId = actorId,
+            actorRole = actorRole,
+            targetSubject = targetSubject,
+            platform = platform,
+            resource = resource,
+            operation = operation,
+            decision = decision,
+            grantedScope = grantedScope,
+            result = result,
+            projectId = projectId,
+        )
+    }
 }

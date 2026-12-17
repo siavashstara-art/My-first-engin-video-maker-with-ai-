@@ -90,6 +90,10 @@ fun SocialAndFactoryScreen(
     onStopCreatorVocalRecording: (String) -> Unit = {},
     onSynthesizeStudioDubbing: (String) -> Unit = {},
     onAuditMusicCopyright: (String) -> Unit = {},
+    onCreateWhiteLabelTwinOrder: (String, String, com.example.afrina.core.persona.AfrinaEditionTier, String) -> Unit = { _, _, _, _ -> },
+    onCreateEnterpriseClientProject: (String, String, com.example.afrina.core.factory.ClientProjectType, String) -> Unit = { _, _, _, _ -> },
+    onRunNafasSpecialistQuery: (com.example.afrina.core.nafas.NafasSpecialistDomain, String, com.example.afrina.core.persona.AfrinaEditionTier) -> Unit = { _, _, _ -> },
+    onCreateSalesReel60s: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -99,7 +103,7 @@ fun SocialAndFactoryScreen(
     var mediaSearchQuery by remember { mutableStateOf("") }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents(),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
     ) { uris ->
         if (uris.isNotEmpty()) onPhotoUrisPicked(uris)
     }
@@ -203,6 +207,12 @@ fun SocialAndFactoryScreen(
                     text = { Text("مجوزها و UAPS") },
                     modifier = Modifier.testTag("tab_uaps"),
                 )
+                Tab(
+                    selected = uiState.selectedTab == 4,
+                    onClick = { onSelectTab(4) },
+                    text = { Text("کارخانه AI و ۹ حوزه نفس") },
+                    modifier = Modifier.testTag("tab_ai_factory_governance"),
+                )
             }
         }
 
@@ -218,7 +228,11 @@ fun SocialAndFactoryScreen(
                     onCommandChanged = { commandInput = it },
                     onSelectDeliverableType = onSelectDeliverableType,
                     onSelectPlatform = onSelectPlatform,
-                    onPickPhotos = { photoPickerLauncher.launch("*/*") },
+                    onPickPhotos = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
                     onStartVoice = {
                         val hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                         if (!hasPermission) {
@@ -241,6 +255,7 @@ fun SocialAndFactoryScreen(
                     onStopCreatorVocalRecording = onStopCreatorVocalRecording,
                     onSynthesizeStudioDubbing = onSynthesizeStudioDubbing,
                     onAuditMusicCopyright = onAuditMusicCopyright,
+                    onCreateSalesReel60s = onCreateSalesReel60s,
                 )
 
                 1 -> ContentFactoryTab(
@@ -267,8 +282,15 @@ fun SocialAndFactoryScreen(
                     onPublishItem = onPublishSocialItem,
                 )
 
-                else -> UapsGovernanceTab(
+                3 -> UapsGovernanceTab(
                     uiState = uiState,
+                )
+
+                else -> AiFactoryAndNafasDomainsTab(
+                    uiState = uiState,
+                    onCreateWhiteLabelTwinOrder = onCreateWhiteLabelTwinOrder,
+                    onCreateEnterpriseClientProject = onCreateEnterpriseClientProject,
+                    onRunNafasSpecialistQuery = onRunNafasSpecialistQuery,
                 )
             }
         }
@@ -294,7 +316,13 @@ private fun ReelsAndStoryStudioTab(
     onStopCreatorVocalRecording: (String) -> Unit,
     onSynthesizeStudioDubbing: (String) -> Unit,
     onAuditMusicCopyright: (String) -> Unit,
+    onCreateSalesReel60s: (String, String, String, Boolean) -> Unit,
 ) {
+    var salesProductInput by remember { mutableStateOf("") }
+    var salesOfferInput by remember { mutableStateOf("") }
+    var salesCtaInput by remember { mutableStateOf("همین الان عدد ۱ را دایرکت بفرست یا از لینک بیو سفارش بده!") }
+    var salesAutoDubbing by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -313,7 +341,9 @@ private fun ReelsAndStoryStudioTab(
                         val selected = uiState.deliverableType == type
                         OutlinedButton(
                             onClick = { onSelectDeliverableType(type) },
-                            modifier = Modifier.testTag("deliverable_pill_${type.name}"),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("deliverable_pill_${type.name}"),
                         ) {
                             if (selected) {
                                 Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -321,6 +351,109 @@ private fun ReelsAndStoryStudioTab(
                             }
                             Text(type.displayNameFa)
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sales_reel_60s_card"),
+                highlightColor = AfrinaPalette.TerracottaCopper,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "استودیوی اختصاصی ریلز فروش ۶۰ ثانیه‌ای",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill(
+                        label = "۶۰ ثانیه • ۵ صحنه",
+                        color = AfrinaPalette.TerracottaCopper,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "ساخت خودکار سناریوی ۵ مرحله‌ای فروش (قلاب ← معرفی ← مزیت ← پیشنهاد ← CTA) + زیرنویس SRT و خروجی ۹:۱۶ عمودی",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = salesProductInput,
+                    onValueChange = { salesProductInput = it },
+                    label = { Text("نام محصول یا خدمت (مثلاً دوره هوش مصنوعی / ست مراقبت پوست)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_reel_product_input"),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = salesOfferInput,
+                    onValueChange = { salesOfferInput = it },
+                    label = { Text("پیشنهاد ویژه، قیمت یا تضمین (اختیاری)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_reel_offer_input"),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = salesCtaInput,
+                    onValueChange = { salesCtaInput = it },
+                    label = { Text("فراخوان به اقدام پایانی (CTA)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_reel_cta_input"),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = { salesAutoDubbing = !salesAutoDubbing },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("sales_reel_auto_dub_button"),
+                    ) {
+                        if (salesAutoDubbing) {
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(if (salesAutoDubbing) "دوبله استودیویی فعال" else "دوبله خودکار ۶۰s")
+                    }
+                    Button(
+                        onClick = {
+                            if (salesProductInput.isNotBlank()) {
+                                onCreateSalesReel60s(
+                                    salesProductInput,
+                                    salesOfferInput,
+                                    salesCtaInput,
+                                    salesAutoDubbing,
+                                )
+                                salesProductInput = ""
+                                salesOfferInput = ""
+                            }
+                        },
+                        enabled = salesProductInput.isNotBlank() && !uiState.isProcessing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("sales_reel_60s_generate_button"),
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("تولید ریلز فروش ۶۰ ثانیه‌ای")
                     }
                 }
             }
@@ -410,10 +543,27 @@ private fun ReelsAndStoryStudioTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedButton(onClick = { onCommandChanged("یه ریلز ۳۰ ثانیه‌ای جذاب برای معرفی اپلیکیشن آفرینا بساز") }) {
+                    OutlinedButton(
+                        onClick = {
+                            onSelectDeliverableType(ContentDeliverableType.SALES_REEL_60S)
+                            onCommandChanged("یه ریلز فروش ۶۰ ثانیه‌ای پرقدرت با قلاب، مزیت، پیشنهاد ویژه و CTA بساز")
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("preset_sales_reel_60s_button"),
+                    ) {
+                        Text("🛍️ ریلز فروش ۶۰ ثانیه‌ای")
+                    }
+                    OutlinedButton(
+                        onClick = { onCommandChanged("یه ریلز ۳۰ ثانیه‌ای جذاب برای معرفی اپلیکیشن آفرینا بساز") },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text("✨ ریلز معرفی آفرینا")
                     }
-                    OutlinedButton(onClick = { onCommandChanged("یک استوری ۱۵ ثانیه‌ای با کپشن و هشتگ وایرال بساز") }) {
+                    OutlinedButton(
+                        onClick = { onCommandChanged("یک استوری ۱۵ ثانیه‌ای با کپشن و هشتگ وایرال بساز") },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text("⚡ استوری وایرال")
                     }
                 }
@@ -458,8 +608,11 @@ private fun ReelsAndStoryStudioTab(
                     }
 
                     job.scriptPlan?.let { script ->
+                        val totalDurationSec = (script.scenes.sumOf { it.durationMs } / 1_000L).coerceAtLeast(0L)
                         Spacer(Modifier.height(8.dp))
                         Text(text = script.centralMessage, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(4.dp))
+                        MonoChip(text = "${script.scenes.size} صحنه • ${totalDurationSec} ثانیه • ${job.deliverableType.formatLabel}")
                     }
 
                     job.localization?.let { loc ->
@@ -807,6 +960,219 @@ private fun UapsGovernanceTab(
                 Spacer(Modifier.height(4.dp))
                 Text("منبع: ${audit.platform} / ${audit.resource}", style = MaterialTheme.typography.bodySmall)
                 Text("هش ممیزی: ${audit.entryHashHex.take(24)}...", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiFactoryAndNafasDomainsTab(
+    uiState: SocialAndFactoryUiState,
+    onCreateWhiteLabelTwinOrder: (String, String, com.example.afrina.core.persona.AfrinaEditionTier, String) -> Unit,
+    onCreateEnterpriseClientProject: (String, String, com.example.afrina.core.factory.ClientProjectType, String) -> Unit,
+    onRunNafasSpecialistQuery: (com.example.afrina.core.nafas.NafasSpecialistDomain, String, com.example.afrina.core.persona.AfrinaEditionTier) -> Unit,
+) {
+    var customerIdInput by remember { mutableStateOf("") }
+    var brandNameInput by remember { mutableStateOf("") }
+    var selectedClientTier by remember { mutableStateOf(com.example.afrina.core.persona.AfrinaEditionTier.PRO) }
+
+    var employerNameInput by remember { mutableStateOf("") }
+    var clientProjectNameInput by remember { mutableStateOf("") }
+    var clientRepoInput by remember { mutableStateOf("") }
+    var selectedProjectType by remember { mutableStateOf(com.example.afrina.core.factory.ClientProjectType.WEBSITE) }
+
+    var selectedDomain by remember { mutableStateOf(com.example.afrina.core.nafas.NafasSpecialistDomain.LANGUAGE_EDUCATION) }
+    var domainQueryInput by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("ai_factory_domains_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                highlightColor = AfrinaPalette.SageHealthy,
+            ) {
+                Text("حاکمیت غیرقابل تغییر AFRINA AI FACTORY (مستر بنیان‌گذار)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "فقط نسخه FOUNDER_MASTER مجاز به توسعه هسته، ساخت هوش مصنوعی اکوسیستم و تولید نسخه‌های مشتریان (سقف ۱۲+) است. نسخه‌های Basic، Pro و Enterprise صرفاً مجاز به امکانات خودشان هستند.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        // 1. White-Label Production (Founder-Only)
+        item {
+            AfrinaSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("factory_whitelabel_card")) {
+                Text("تولید نسخه اختصاصی مشتری (فقط بنیان‌گذار • سقف محتوایی ۱۲+)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = customerIdInput,
+                    onValueChange = { customerIdInput = it },
+                    label = { Text("شناسه مشتری (مثلاً acme-health)") },
+                    modifier = Modifier.fillMaxWidth().testTag("factory_customer_id_input"),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = brandNameInput,
+                    onValueChange = { brandNameInput = it },
+                    label = { Text("نام برند مشتری") },
+                    modifier = Modifier.fillMaxWidth().testTag("factory_brand_name_input"),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        com.example.afrina.core.persona.AfrinaEditionTier.BASIC,
+                        com.example.afrina.core.persona.AfrinaEditionTier.PRO,
+                        com.example.afrina.core.persona.AfrinaEditionTier.ENTERPRISE,
+                    ).forEach { tier ->
+                        OutlinedButton(
+                            onClick = { selectedClientTier = tier },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("factory_tier_${tier.name}"),
+                        ) {
+                            Text("${if (selectedClientTier == tier) "✓ " else ""}${tier.name} (12+)")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (customerIdInput.isNotBlank() && brandNameInput.isNotBlank()) {
+                            onCreateWhiteLabelTwinOrder(customerIdInput, brandNameInput, selectedClientTier, "نفس • $brandNameInput")
+                            customerIdInput = ""
+                            brandNameInput = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("create_whitelabel_order_button"),
+                ) {
+                    Text("ثبت سفارش و ساخت فضای ایزوله مشتری")
+                }
+                uiState.factorySnapshot.orders.take(3).forEach { ord ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "• ${ord.brandName} [${ord.editionTier.name} | ${ord.maxContentRating.name}] -> ${ord.tenantNamespace}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+
+        // 2. Enterprise Isolated Client Project Sandbox
+        item {
+            AfrinaSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("enterprise_client_dev_card")) {
+                Text("فضای کاری ایزوله پروژه کارفرما (Enterprise / Custom)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = employerNameInput,
+                    onValueChange = { employerNameInput = it },
+                    label = { Text("نام کارفرما / مستاجر") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = clientProjectNameInput,
+                    onValueChange = { clientProjectNameInput = it },
+                    label = { Text("نام وب‌سایت، فروشگاه یا اپلیکیشن کارفرما") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = clientRepoInput,
+                    onValueChange = { clientRepoInput = it },
+                    label = { Text("مسیر یا مخزن ایزوله پروژه کارفرما") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.example.afrina.core.factory.ClientProjectType.entries.forEach { pType ->
+                        OutlinedButton(
+                            onClick = { selectedProjectType = pType },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("${if (selectedProjectType == pType) "✓ " else ""}${pType.displayNameFa}")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (employerNameInput.isNotBlank() && clientProjectNameInput.isNotBlank() && clientRepoInput.isNotBlank()) {
+                            onCreateEnterpriseClientProject(employerNameInput, clientProjectNameInput, selectedProjectType, clientRepoInput)
+                            clientProjectNameInput = ""
+                            clientRepoInput = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("create_client_project_button"),
+                ) {
+                    Text("ایجاد پروژه ایزوله کارفرما (با تاریخچه تغییر و بازگشت)")
+                }
+                uiState.factorySnapshot.clientProjects.take(3).forEach { prj ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "• ${prj.projectName} (${prj.projectType.displayNameFa}) | مخزن: ${prj.isolatedRepoIdentifier}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+
+        // 3. Unified NAFAS 9-Domain Specialist Hub
+        item {
+            AfrinaSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("nafas_9_domains_card")) {
+                Text("کنسول ۹ حوزه تخصصی یکپارچه نفس (NAFAS)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.example.afrina.core.nafas.NafasSpecialistDomain.entries.forEach { domain ->
+                        OutlinedButton(
+                            onClick = { selectedDomain = domain },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("nafas_domain_${domain.code}"),
+                        ) {
+                            Text("${if (selectedDomain == domain) "✓ " else ""}${domain.titleFa}")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = domainQueryInput,
+                    onValueChange = { domainQueryInput = it },
+                    label = { Text("پرسش یا دستور تخصصی برای نفس (${selectedDomain.titleFa})") },
+                    modifier = Modifier.fillMaxWidth().testTag("nafas_domain_query_input"),
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (domainQueryInput.isNotBlank()) {
+                            onRunNafasSpecialistQuery(
+                                selectedDomain,
+                                domainQueryInput,
+                                com.example.afrina.core.persona.AfrinaEditionTier.FOUNDER_MASTER,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("run_nafas_domain_button"),
+                ) {
+                    Text("اجرای هوشمند توسط نفس (با حفاظ ایمنی و رده‌بندی)")
+                }
+                uiState.lastSpecialistResponse?.let { resp ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "حوزه: ${resp.domain.titleFa} | ارائه‌دهنده: ${resp.providerUsed} | شبیه‌سازی: ${resp.isSimulatedAi}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(resp.responseFa, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

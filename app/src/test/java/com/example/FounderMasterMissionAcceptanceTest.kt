@@ -515,10 +515,16 @@ class FounderMasterMissionAcceptanceTest {
             val report = stack.diagnosticsAdapter.runFullDiagnostics()
             val byKind = report.associateBy { it.service }
 
+            val googleAppIdRes = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+            val expectedFirebaseStatus = if (googleAppIdRes != 0) {
+                CapabilityVerificationStatus.IMPLEMENTED_NOT_VERIFIED
+            } else {
+                CapabilityVerificationStatus.BLOCKED_BY_MISSING_SERVICE
+            }
             assertEquals(CapabilityVerificationStatus.BLOCKED_BY_PERMISSION, byKind[ExternalServiceKind.GITHUB_API]?.status)
             assertEquals(CapabilityVerificationStatus.BLOCKED_BY_MISSING_SERVICE, byKind[ExternalServiceKind.CONTROL_PLANE_BACKEND]?.status)
-            assertEquals(CapabilityVerificationStatus.BLOCKED_BY_MISSING_SERVICE, byKind[ExternalServiceKind.FIREBASE_CORE]?.status)
-            assertEquals(CapabilityVerificationStatus.BLOCKED_BY_MISSING_SERVICE, byKind[ExternalServiceKind.FIREBASE_AI_LOGIC]?.status)
+            assertEquals(expectedFirebaseStatus, byKind[ExternalServiceKind.FIREBASE_CORE]?.status)
+            assertEquals(expectedFirebaseStatus, byKind[ExternalServiceKind.FIREBASE_AI_LOGIC]?.status)
             assertEquals(CapabilityVerificationStatus.NOT_IMPLEMENTED, byKind[ExternalServiceKind.FIREBASE_STUDIO]?.status)
         } finally {
             db.close()

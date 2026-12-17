@@ -2,15 +2,33 @@ package com.afrina.server
 
 import com.afrina.server.config.ServerConfig
 import com.afrina.server.errors.AfrinaServerException
+import com.afrina.server.factory.AiFactoryService
 import com.afrina.server.models.ApiEnvelope
 import com.afrina.server.models.ApiErrorDetail
 import com.afrina.server.models.ApiErrorEnvelope
+import com.afrina.server.models.ApplicationStatus
 import com.afrina.server.models.BootstrapOwnerRequest
+import com.afrina.server.models.ClientCodeChangeRequest
+import com.afrina.server.models.CreateApplicationRequest
+import com.afrina.server.models.CreateAudioAiRequest
+import com.afrina.server.models.CreateClientProjectRequest
+import com.afrina.server.models.CreateContentAiRequest
+import com.afrina.server.models.CreateDeveloperRequest
+import com.afrina.server.models.CreateImageGenerationRequest
+import com.afrina.server.models.CreateSpendingApprovalRequest
+import com.afrina.server.models.CreateTextReasoningRequest
+import com.afrina.server.models.CreateVideoGenerationRequest
+import com.afrina.server.models.EditionPolicyEvaluationRequest
+import com.afrina.server.models.FactoryOrderRequest
+import com.afrina.server.models.FounderCoreChangeRequest
 import com.afrina.server.models.LoginRequest
 import com.afrina.server.models.LogoutRequest
 import com.afrina.server.models.RefreshTokenRequest
 import com.afrina.server.models.RegisterRequest
 import com.afrina.server.models.ServerErrorCode
+import com.afrina.server.models.SubmitAsyncJobRequest
+import com.afrina.server.platform.DeveloperPlatformService
+import com.afrina.server.platform.JobAndAiExecutionService
 import com.afrina.server.security.MultiDimensionRateLimiter
 import com.afrina.server.store.GatewayBackendStore
 import com.afrina.server.store.GatewayEvaluationRequest
@@ -19,6 +37,7 @@ import com.afrina.server.uaps.CreateClientGrantRequest
 import com.afrina.server.uaps.CreateSocialContentRequest
 import com.afrina.server.uaps.PublishSocialContentRequest
 import com.afrina.server.uaps.UapsAuthorizeRequest
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -34,6 +53,7 @@ import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -45,6 +65,21 @@ import java.util.UUID
 data class ApprovalDecisionPayload(
     val approved: Boolean,
     val reason: String? = null,
+)
+
+@Serializable
+data class UpdateApplicationStatusPayload(
+    val status: ApplicationStatus,
+)
+
+@Serializable
+data class ClientRollbackPayload(
+    val employerApproved: Boolean = false,
+)
+
+@Serializable
+data class FounderRollbackPayload(
+    val founderConfirmed: Boolean = false,
 )
 
 fun main() {
@@ -63,6 +98,9 @@ fun Application.afrinaModule(
         defaultAppLimitPerMinute = config.appRateLimitPerMinute,
         endpointLimitPerMinute = config.endpointRateLimitPerMinute,
     ),
+    platformService: DeveloperPlatformService = DeveloperPlatformService(config, store, rateLimiter),
+    jobAndAiService: JobAndAiExecutionService = JobAndAiExecutionService(config, store, platformService),
+    factoryService: AiFactoryService = AiFactoryService(store, platformService),
 ) {
     install(ContentNegotiation) {
         json(
@@ -79,8 +117,12 @@ fun Application.afrinaModule(
     install(CORS) {
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
+        allowMethod(HttpMethod.Put)
+        allowMethod(HttpMethod.Patch)
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
+        allowHeader("X-Afrina-Api-Key")
+        allowHeader("X-Afrina-Content-Rating")
         config.corsAllowedOrigins.forEach { origin ->
             allowHost(origin.removePrefix("https://").removePrefix("http://"))
         }
@@ -318,6 +360,398 @@ fun Application.afrinaModule(
             val claims = store.verifyAccessToken(call.request.headers[HttpHeaders.Authorization].orEmpty())
             rateLimiter.checkUser(claims.sub)
             call.respond(ApiEnvelope(requestId = reqId, data = store.socialAnalytics(claims)))
+        }
+
+        // --- DEVELOPER PLATFORM, APPS, CREDENTIALS & QUOTAS ---
+        post("/v1/developers/register") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val body = call.receive<CreateDeveloperRequest>()
+            val dev = platformService.registerDeveloper(body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = dev))
+        }
+
+        post("/v1/apps") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<CreateApplicationRequest>()
+            val created = platformService.createApplication(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = created))
+        }
+
+        get("/v1/apps") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.listApplications(caller)))
+        }
+
+        get("/v1/apps/{appId}") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.getApplication(caller, appId)))
+        }
+
+        post("/v1/apps/{appId}/status") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            val body = call.receive<UpdateApplicationStatusPayload>()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.updateApplicationStatus(caller, appId, body.status)))
+        }
+
+        post("/v1/apps/{appId}/credentials") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            val cred = platformService.issueCredential(caller, appId)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = cred))
+        }
+
+        get("/v1/apps/{appId}/credentials") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.listCredentials(caller, appId)))
+        }
+
+        post("/v1/apps/{appId}/credentials/{credentialId}/rotate") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            val credId = call.parameters["credentialId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.rotateCredential(caller, appId, credId)))
+        }
+
+        post("/v1/apps/{appId}/credentials/{credentialId}/revoke") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            val credId = call.parameters["credentialId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.revokeCredential(caller, appId, credId)))
+        }
+
+        // --- SPENDING APPROVALS ($0 AUTO-LIMIT) & USAGE METERING ---
+        post("/v1/billing/approvals") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<CreateSpendingApprovalRequest>()
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = platformService.createSpendingApproval(caller, body)))
+        }
+
+        get("/v1/billing/approvals") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.listSpendingApprovals(caller)))
+        }
+
+        get("/v1/usage/me") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.getUsageMe(caller, jobAndAiService.listAllJobsInternal())))
+        }
+
+        get("/v1/apps/{appId}/usage") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val appId = call.parameters["appId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = platformService.getAppUsage(caller, appId, jobAndAiService.listAllJobsInternal())))
+        }
+
+        // --- MULTI-MODAL AI ENGINE & MANAGED ASYNC JOBS ---
+        post("/v1/ai/image") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<CreateImageGenerationRequest>()
+            val job = jobAndAiService.submitImageJob(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        post("/v1/ai/video") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<CreateVideoGenerationRequest>()
+            val job = jobAndAiService.submitVideoJob(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        post("/v1/ai/audio") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<CreateAudioAiRequest>()
+            val job = jobAndAiService.submitAudioJob(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        post("/v1/ai/content") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<CreateContentAiRequest>()
+            val job = jobAndAiService.submitContentJob(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        post("/v1/ai/chat") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<CreateTextReasoningRequest>()
+            val job = jobAndAiService.submitTextReasoning(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        post("/v1/jobs") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            val body = call.receive<SubmitAsyncJobRequest>()
+            val job = jobAndAiService.submitGenericAsyncJob(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = job))
+        }
+
+        get("/v1/jobs") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = jobAndAiService.listJobs(caller)))
+        }
+
+        get("/v1/jobs/{jobId}") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val jobId = call.parameters["jobId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = jobAndAiService.getJob(caller, jobId)))
+        }
+
+        post("/v1/jobs/{jobId}/cancel") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val jobId = call.parameters["jobId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = jobAndAiService.cancelJob(caller, jobId)))
+        }
+
+        get("/v1/jobs/{jobId}/output") {
+            val jobId = call.parameters["jobId"].orEmpty()
+            val token = call.request.queryParameters["token"].orEmpty()
+            val (mimeType, bytes) = jobAndAiService.downloadJobOutputBytes(jobId, token)
+            call.respondBytes(bytes = bytes, contentType = ContentType.parse(mimeType))
+        }
+
+        // --- EDITION GOVERNANCE & AFRINA AI FACTORY (FOUNDER ONLY) ---
+        post("/v1/governance/evaluate") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<EditionPolicyEvaluationRequest>()
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.evaluateGovernance(caller, body)))
+        }
+
+        post("/v1/factory/orders") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<FactoryOrderRequest>()
+            val order = factoryService.createFactoryOrder(caller, body)
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = order))
+        }
+
+        get("/v1/factory/orders") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.listFactoryOrders(caller)))
+        }
+
+        get("/v1/factory/tenants") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.listTenants(caller)))
+        }
+
+        // --- ENTERPRISE CLIENT ISOLATED DEV SANDBOX & FOUNDER CORE REVISIONS ---
+        post("/v1/client-dev/projects") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<CreateClientProjectRequest>()
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = factoryService.createClientProject(caller, body)))
+        }
+
+        get("/v1/client-dev/projects") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.listClientProjects(caller)))
+        }
+
+        post("/v1/client-dev/projects/{projectId}/changes") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val projectId = call.parameters["projectId"].orEmpty()
+            val body = call.receive<ClientCodeChangeRequest>()
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = factoryService.recordClientCodeChange(caller, projectId, body)))
+        }
+
+        get("/v1/client-dev/projects/{projectId}/revisions") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val projectId = call.parameters["projectId"].orEmpty()
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.listClientRevisions(caller, projectId)))
+        }
+
+        post("/v1/client-dev/projects/{projectId}/rollback/{revisionId}") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val projectId = call.parameters["projectId"].orEmpty()
+            val revisionId = call.parameters["revisionId"].orEmpty()
+            val body = runCatching { call.receive<ClientRollbackPayload>() }.getOrDefault(ClientRollbackPayload())
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.rollbackClientProject(caller, projectId, revisionId, body.employerApproved)))
+        }
+
+        post("/v1/founder/core/changes") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<FounderCoreChangeRequest>()
+            call.respond(HttpStatusCode.Created, ApiEnvelope(requestId = reqId, data = factoryService.recordFounderCoreChange(caller, body)))
+        }
+
+        get("/v1/founder/core/revisions") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.listFounderCoreRevisions(caller)))
+        }
+
+        post("/v1/founder/core/rollback/{revisionId}") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val revisionId = call.parameters["revisionId"].orEmpty()
+            val body = runCatching { call.receive<FounderRollbackPayload>() }.getOrDefault(FounderRollbackPayload())
+            call.respond(ApiEnvelope(requestId = reqId, data = factoryService.rollbackFounderCoreChange(caller, revisionId, body.founderConfirmed)))
         }
     }
 }

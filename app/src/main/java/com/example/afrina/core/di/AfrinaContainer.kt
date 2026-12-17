@@ -61,6 +61,8 @@ import com.example.afrina.core.authority.EmergencyControlCenter
 import com.example.afrina.core.authority.UniversalAuthoritySystem
 import com.example.afrina.core.factory.AfrinaContentFactoryEngine
 import com.example.afrina.core.factory.LicensedMediaDiscoveryClient
+import com.example.afrina.core.factory.NafasAiFactoryEngine
+import com.example.afrina.core.nafas.NafasSpecialistCoordinator
 import com.example.afrina.core.social.AfrinaSocialHubEngine
 import com.example.afrina.core.social.RealSocialPlatformTransport
 import com.example.afrina.core.video.AndroidMediaCodecVideoComposer
@@ -218,6 +220,14 @@ class AfrinaContainer(context: Context) {
         },
     )
 
+    val nafasSpecialistCoordinator = NafasSpecialistCoordinator(
+        personaRepository = personaArchitectureRepository,
+        contentFactoryEngine = contentFactoryEngine,
+        memoryBridge = persistentSharedMemoryBridge,
+    )
+
+    val nafasAiFactoryEngine = NafasAiFactoryEngine()
+
     val founderExecutiveAssistant = FounderExecutiveAssistant(
         projectRepository = projectRepository,
         agentRepository = agentRepository,
@@ -233,6 +243,7 @@ class AfrinaContainer(context: Context) {
         emergencyControl = emergencyControlCenter,
         socialHubEngine = socialHubEngine,
         contentFactoryEngine = contentFactoryEngine,
+        nafasCoordinator = nafasSpecialistCoordinator,
     )
 
     val imageGenerationRepository: ImageGenerationRepository = LocalImageGenerationRepository(

@@ -52,6 +52,8 @@ data class SocialAndFactoryUiState(
     val isVocalRecording: Boolean = false,
     val activeRecordingJobId: String? = null,
     val musicCopyrightAudit: com.example.afrina.core.factory.MusicCopyrightAudit? = null,
+    val factorySnapshot: com.example.afrina.core.factory.NafasFactorySnapshot = com.example.afrina.core.factory.NafasFactorySnapshot(),
+    val lastSpecialistResponse: com.example.afrina.core.nafas.NafasSpecialistResponse? = null,
 )
 
 class SocialAndFactoryViewModel(
@@ -62,6 +64,8 @@ class SocialAndFactoryViewModel(
     private val ttsOutputPort: AndroidTextToSpeechOutputPort,
     private val sttEngine: AndroidSpeechToTextEngine,
     context: android.content.Context? = null,
+    private val nafasAiFactoryEngine: com.example.afrina.core.factory.NafasAiFactoryEngine = com.example.afrina.core.factory.NafasAiFactoryEngine(),
+    private val nafasSpecialistCoordinator: com.example.afrina.core.nafas.NafasSpecialistCoordinator? = null,
 ) : ViewModel() {
 
     val vocalRecorder = context?.let { com.example.afrina.core.factory.CreatorVocalRecorder(it) }
@@ -79,6 +83,7 @@ class SocialAndFactoryViewModel(
     private val vocalRecordingFlow = MutableStateFlow(false)
     private val activeRecordingJobIdFlow = MutableStateFlow<String?>(null)
     private val musicCopyrightAuditFlow = MutableStateFlow<com.example.afrina.core.factory.MusicCopyrightAudit?>(null)
+    private val lastSpecialistResponseFlow = MutableStateFlow<com.example.afrina.core.nafas.NafasSpecialistResponse?>(null)
 
     init {
         viewModelScope.launch {
@@ -110,6 +115,8 @@ class SocialAndFactoryViewModel(
         vocalRecordingFlow,
         activeRecordingJobIdFlow,
         musicCopyrightAuditFlow,
+        nafasAiFactoryEngine.observeSnapshot(),
+        lastSpecialistResponseFlow,
     ) { args ->
         val tab = args[0] as Int
         val del = args[1] as ContentDeliverableType
@@ -132,6 +139,8 @@ class SocialAndFactoryViewModel(
         val vocalActive = args[18] as Boolean
         val recJobId = args[19] as String?
         val musicAudit = args[20] as com.example.afrina.core.factory.MusicCopyrightAudit?
+        val factorySnap = args[21] as com.example.afrina.core.factory.NafasFactorySnapshot
+        val specResp = args[22] as com.example.afrina.core.nafas.NafasSpecialistResponse?
 
         SocialAndFactoryUiState(
             selectedTab = tab,
@@ -156,6 +165,8 @@ class SocialAndFactoryViewModel(
             isVocalRecording = vocalActive,
             activeRecordingJobId = recJobId,
             musicCopyrightAudit = musicAudit,
+            factorySnapshot = factorySnap,
+            lastSpecialistResponse = specResp,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -235,6 +246,41 @@ class SocialAndFactoryViewModel(
             feedbackFlow.value = res.fold(
                 onSuccess = { job -> "محتوای «${job.title}» با موفقیت ساخته شد (${job.deliverableType.displayNameFa})." },
                 onFailure = { err -> err.message ?: "خطا در ساخت محتوا" },
+            )
+        }
+    }
+
+    fun createSalesReel60s(
+        productName: String,
+        offerHighlight: String,
+        callToAction: String,
+        autoSynthesizeDubbing: Boolean = false,
+    ) {
+        if (productName.isBlank()) return
+        viewModelScope.launch {
+            processingFlow.value = true
+            feedbackFlow.value = null
+            deliverableFlow.value = ContentDeliverableType.SALES_REEL_60S
+            val actor = uaps.currentFounderActor()
+            val res = contentFactoryEngine.createSalesReel60s(
+                actor = actor,
+                targetTenantId = "founder-primary",
+                productOrServiceName = productName,
+                offerHighlight = offerHighlight,
+                callToAction = callToAction,
+                targetPlatform = platformFlow.value,
+                productionMode = productionModeFlow.value,
+                localImageUriStrings = photoUrisFlow.value,
+                publishingMode = publishingModeFlow.value,
+                autoSynthesizeDubbing = autoSynthesizeDubbing,
+            )
+            processingFlow.value = false
+            feedbackFlow.value = res.fold(
+                onSuccess = { job ->
+                    val totalSec = ((job.scriptPlan?.scenes?.sumOf { it.durationMs } ?: 60_000L) / 1_000L).toInt()
+                    "ریلز فروش ${totalSec} ثانیه‌ای «${job.title}» با ۵ صحنه و زیرنویس SRT ساخته شد."
+                },
+                onFailure = { err -> err.message ?: "خطا در ساخت ریلز فروش ۶۰ ثانیه‌ای" },
             )
         }
     }
@@ -405,6 +451,75 @@ class SocialAndFactoryViewModel(
             val actor = uaps.currentFounderActor()
             emergencyControl.resumePublishingWorkflows(actor)
             feedbackFlow.value = "جریان‌های انتشار و اتوماسیون ازسرگیری شدند."
+        }
+    }
+
+    fun createWhiteLabelTwinOrder(
+        customerId: String,
+        brandName: String,
+        editionTier: com.example.afrina.core.persona.AfrinaEditionTier,
+        customAssistantName: String = "نفس اختصاصی",
+    ) {
+        val res = nafasAiFactoryEngine.createWhiteLabelTwinOrder(
+            actorEditionTier = com.example.afrina.core.persona.AfrinaEditionTier.FOUNDER_MASTER,
+            actorTenantId = "tenant:master_owner",
+            customerId = customerId,
+            brandName = brandName,
+            targetEditionTier = editionTier,
+            customAssistantName = customAssistantName,
+        )
+        feedbackFlow.value = res.fold(
+            onSuccess = { ord ->
+                "سفارش همزاد اختصاصی ${ord.brandName} (${ord.editionTier.name} | سقف ${ord.maxContentRating.name}) ثبت شد."
+            },
+            onFailure = { err -> err.message ?: "خطا در ثبت سفارش کارخانه" },
+        )
+    }
+
+    fun createEnterpriseClientProject(
+        employerName: String,
+        projectName: String,
+        projectType: com.example.afrina.core.factory.ClientProjectType,
+        isolatedRepo: String,
+    ) {
+        val res = nafasAiFactoryEngine.createEnterpriseClientProject(
+            actorEditionTier = com.example.afrina.core.persona.AfrinaEditionTier.ENTERPRISE,
+            actorTenantId = "tenant:customer:$employerName",
+            targetTenantId = "tenant:customer:$employerName",
+            employerName = employerName,
+            projectName = projectName,
+            projectType = projectType,
+            isolatedRepoIdentifier = isolatedRepo,
+            employerApproved = true,
+        )
+        feedbackFlow.value = res.fold(
+            onSuccess = { prj -> "پروژه ایزوله کارفرما «${prj.projectName}» (${prj.projectType.displayNameFa}) ایجاد شد." },
+            onFailure = { err -> err.message ?: "خطا در ایجاد پروژه کارفرما" },
+        )
+    }
+
+    fun runNafasSpecialistDomainQuery(
+        domain: com.example.afrina.core.nafas.NafasSpecialistDomain,
+        query: String,
+        editionTier: com.example.afrina.core.persona.AfrinaEditionTier = com.example.afrina.core.persona.AfrinaEditionTier.FOUNDER_MASTER,
+    ) {
+        val coordinator = nafasSpecialistCoordinator ?: run {
+            feedbackFlow.value = "هماهنگ‌کننده ۹ حوزه نفس هنوز متصل نشده است."
+            return
+        }
+        viewModelScope.launch {
+            processingFlow.value = true
+            val resp = coordinator.handleSpecialistQuery(
+                request = com.example.afrina.core.nafas.NafasSpecialistQueryRequest(
+                    query = query,
+                    editionTier = editionTier,
+                    requestedContentRating = editionTier.maxAllowedContentRating,
+                ),
+                explicitDomain = domain,
+            )
+            lastSpecialistResponseFlow.value = resp
+            processingFlow.value = false
+            feedbackFlow.value = "پاسخ نفس در حوزه ${domain.titleFa} [${resp.providerUsed}] آماده شد."
         }
     }
 }

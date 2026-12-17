@@ -39,6 +39,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import java.util.UUID
 
+import com.example.afrina.core.nafas.NafasSpecialistCoordinator
+import com.example.afrina.core.nafas.NafasSpecialistQueryRequest
+import com.example.afrina.core.persona.AfrinaEditionTier
+import com.example.afrina.core.persona.ContentRating
+
 enum class FounderIntentType {
     PROJECT_STATUS,
     GUIDED_WHAT_NEXT,
@@ -52,6 +57,7 @@ enum class FounderIntentType {
     EMERGENCY_STOP_PUBLISHING,
     CREATE_REEL_OR_STORY,
     CONTENT_FACTORY_COMMAND,
+    SPECIALIST_DOMAIN_GUIDANCE,
     GENERAL_DIALOGUE,
 }
 
@@ -121,6 +127,11 @@ class FounderExecutiveAssistant(
     private val emergencyControl: EmergencyControlCenter? = null,
     private val socialHubEngine: AfrinaSocialHubEngine? = null,
     private val contentFactoryEngine: AfrinaContentFactoryEngine? = null,
+    private val nafasCoordinator: NafasSpecialistCoordinator = NafasSpecialistCoordinator(
+        personaRepository = personaRepository,
+        contentFactoryEngine = contentFactoryEngine,
+        memoryBridge = memoryBridge,
+    ),
 ) {
     private val stateFlow = MutableStateFlow(FounderAssistantState())
     fun observeState(): StateFlow<FounderAssistantState> = stateFlow.asStateFlow()
@@ -236,6 +247,15 @@ class FounderExecutiveAssistant(
             "حافظه" in text || "به خاطر بسپار" in text || "یادآوری" in text || "memory" in text ->
                 FounderIntentType.MEMORY_SEARCH_OR_SAVE
 
+            "گیاه" in text || "دمنوش" in text || "بدنسازی" in text || "تمرین" in text ||
+                "آرایشگری" in text || "مو" in text || "اعتیاد" in text || "الکل" in text ||
+                "سکسولوژی" in text || "زناشویی" in text || "سلامت جنسی" in text ||
+                "زبان" in text || "انگلیسی" in text || "درآمد" in text || "فریلنس" in text ||
+                "تیزر" in text || "تبلیغات" in text ||
+                "fitness" in text || "herbal" in text || "addiction" in text || "sexology" in text ||
+                "haircut" in text || "barber" in text || "english" in text || "business" in text ->
+                FounderIntentType.SPECIALIST_DOMAIN_GUIDANCE
+
             else -> FounderIntentType.GENERAL_DIALOGUE
         }
     }
@@ -293,6 +313,7 @@ class FounderExecutiveAssistant(
                 FounderIntentType.SERVICE_DIAGNOSTICS -> handleServiceDiagnostics(cleanText, isVoiceInput, now)
                 FounderIntentType.MEMORY_SEARCH_OR_SAVE -> handleMemoryQueryOrSave(cleanText, isVoiceInput, now)
                 FounderIntentType.CONTENT_FACTORY_COMMAND -> handleCreateReelOrStory(cleanText, isVoiceInput, now)
+                FounderIntentType.SPECIALIST_DOMAIN_GUIDANCE -> handleNafasSpecialistQuery(cleanText, isVoiceInput, now)
                 FounderIntentType.GENERAL_DIALOGUE -> handleGeneralDialogue(cleanText, isVoiceInput, now)
             }
         } finally {
@@ -758,24 +779,52 @@ class FounderExecutiveAssistant(
         }
     }
 
+    private suspend fun handleNafasSpecialistQuery(
+        userText: String,
+        isVoiceInput: Boolean,
+        now: Long,
+    ): AssistantTurnRecord {
+        val result = nafasCoordinator.handleSpecialistQuery(
+            request = NafasSpecialistQueryRequest(
+                query = userText,
+                editionTier = AfrinaEditionTier.FOUNDER_MASTER,
+                requestedContentRating = ContentRating.RATING_18_PLUS,
+                tenantId = "founder-primary",
+                allowLocalOpenWeight = true,
+                explicitSensitiveDataAuthorized = true,
+            )
+        )
+        return AssistantTurnRecord(
+            turnId = "at-${UUID.randomUUID().toString().take(8)}",
+            userText = userText,
+            intent = FounderIntentType.SPECIALIST_DOMAIN_GUIDANCE,
+            assistantReplyFa = result.responseFa,
+            assistantReplyEn = result.responseEn,
+            missionStatus = GuidedMissionStatus.SUCCEEDED,
+            personaUsed = AfrinaPersona.NAFAS,
+            isVoiceInput = isVoiceInput,
+            timestampEpochMs = now,
+        )
+    }
+
     private suspend fun handleGeneralDialogue(
         userText: String,
         isVoiceInput: Boolean,
         now: Long,
     ): AssistantTurnRecord {
-        val persona = AfrinaPersona.COMPANION_EMPATHY
+        val persona = AfrinaPersona.NAFAS
         val recentTurns = stateFlow.value.conversationTurns.take(3)
         val contextualPrompt = if (recentTurns.isEmpty()) {
             userText
         } else {
             val historyBlock = recentTurns.reversed().joinToString("\n") { t ->
-                "Founder: ${t.userText}\nAFRINA: ${t.assistantReplyFa.take(120)}"
+                "Founder: ${t.userText}\nNAFAS: ${t.assistantReplyFa.take(120)}"
             }
             "$historyBlock\nFounder: $userText"
         }
         val outcome = personaRepository.interactWithPersona(
             persona = persona,
-            taskTitle = "Founder Executive Query",
+            taskTitle = "NAFAS Unified Executive Query",
             prompt = contextualPrompt,
             dataClassification = DataClassification.PROJECT_CODE,
             explicitSensitiveDataAuthorized = false,

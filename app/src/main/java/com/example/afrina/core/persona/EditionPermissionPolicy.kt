@@ -1,11 +1,82 @@
 package com.example.afrina.core.persona
 
+enum class AfrinaEditionTier(
+    val displayNameEn: String,
+    val displayNameFa: String,
+    val maxAllowedContentRating: ContentRating,
+    val canAccessCoreDevelopment: Boolean,
+    val canOperateAiFactory: Boolean,
+    val canDevelopIsolatedClientProjects: Boolean,
+) {
+    FOUNDER_MASTER(
+        displayNameEn = "AFRINA MASTER (Founder Edition)",
+        displayNameFa = "آفرینا مستر (نسخه بنیان‌گذار)",
+        maxAllowedContentRating = ContentRating.RATING_18_PLUS,
+        canAccessCoreDevelopment = true,
+        canOperateAiFactory = true,
+        canDevelopIsolatedClientProjects = true,
+    ),
+    BASIC(
+        displayNameEn = "Basic Edition",
+        displayNameFa = "نسخه پایه (Basic)",
+        maxAllowedContentRating = ContentRating.RATING_12_PLUS,
+        canAccessCoreDevelopment = false,
+        canOperateAiFactory = false,
+        canDevelopIsolatedClientProjects = false,
+    ),
+    PRO(
+        displayNameEn = "Pro Edition",
+        displayNameFa = "نسخه حرفه‌ای (Pro)",
+        maxAllowedContentRating = ContentRating.RATING_12_PLUS,
+        canAccessCoreDevelopment = false,
+        canOperateAiFactory = false,
+        canDevelopIsolatedClientProjects = false,
+    ),
+    ENTERPRISE(
+        displayNameEn = "Enterprise / Custom Edition",
+        displayNameFa = "نسخه سازمانی / اختصاصی (Enterprise)",
+        maxAllowedContentRating = ContentRating.RATING_12_PLUS,
+        canAccessCoreDevelopment = false,
+        canOperateAiFactory = false,
+        canDevelopIsolatedClientProjects = true,
+    ),
+}
+
+enum class ContentRating(val minAge: Int) {
+    RATING_ALL(0),
+    RATING_12_PLUS(12),
+    RATING_16_PLUS(16),
+    RATING_18_PLUS(18),
+}
+
+enum class FactoryGovernanceAction {
+    USE_PUBLIC_ASSISTANT,
+    USE_PRO_CONTENT_TOOLS,
+    DEVELOP_CLIENT_WEBSITE,
+    DEVELOP_CLIENT_ECOMMERCE,
+    DEVELOP_CLIENT_APPLICATION,
+    DIAGNOSE_OR_PATCH_CLIENT_PROJECT,
+    CREATE_WHITE_LABEL_TWIN_ORDER,
+    CREATE_ECOSYSTEM_AI_OR_PERSONA,
+    MODIFY_AFRINA_CORE_SYSTEM,
+    MODIFY_GOVERNANCE_OR_LICENSING,
+}
+
+data class GovernanceDecision(
+    val allowed: Boolean,
+    val tier: AfrinaEditionTier,
+    val effectiveMaxRating: ContentRating,
+    val reasonEn: String,
+    val reasonFa: String,
+)
+
 /**
  * Enforces strict separation between Master Owner and Customer editions:
- * - Master edition may propose, generate, test, and improve code ONLY inside an isolated
- *   development environment AND through an owner-approved workflow.
- * - Customer editions NEVER receive permission to modify AFRINA core, licensing,
- *   security controls, internal execution policies, or workflow code.
+ * - Only FOUNDER_MASTER may develop/upgrade AFRINA core, create new AI/personas/avatars for
+ *   the AFRINA ecosystem, or operate AFRINA AI Factory to spawn new editions/twins.
+ * - BASIC, PRO, and ENTERPRISE NEVER receive core/ecosystem/factory authority and are capped at 12+.
+ * - ENTERPRISE may develop websites, e-commerce, apps, bugfixes, and custom client tools
+ *   STRICTLY inside its own isolated, employer-approved client workspace.
  */
 object EditionPermissionPolicy {
     fun evaluate(
@@ -50,6 +121,128 @@ object EditionPermissionPolicy {
                     DevelopmentPermissionDecision.Allowed(
                         reasonEn = "Allowed for Master edition inside isolated development environment with owner approval.",
                         reasonFa = "مجاز برای نسخه مستر در محیط توسعه ایزوله با تایید مالک.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun evaluateContentRating(
+        tier: AfrinaEditionTier,
+        requestedRating: ContentRating,
+    ): GovernanceDecision {
+        val allowed = requestedRating.minAge <= tier.maxAllowedContentRating.minAge
+        return GovernanceDecision(
+            allowed = allowed,
+            tier = tier,
+            effectiveMaxRating = tier.maxAllowedContentRating,
+            reasonEn = if (allowed) {
+                "Content rating ${requestedRating.name} permitted for ${tier.name}."
+            } else {
+                "Content rating ${requestedRating.name} exceeds ${tier.maxAllowedContentRating.name} ceiling for ${tier.name}."
+            },
+            reasonFa = if (allowed) {
+                "سطح محتوای ${requestedRating.name} برای ${tier.displayNameFa} مجاز است."
+            } else {
+                "سطح محتوای ${requestedRating.name} از سقف مجاز ${tier.maxAllowedContentRating.name} برای ${tier.displayNameFa} فراتر است."
+            },
+        )
+    }
+
+    fun evaluateFactoryOrClientAction(
+        tier: AfrinaEditionTier,
+        action: FactoryGovernanceAction,
+        actorTenantId: String,
+        targetTenantId: String,
+        targetPathOrModule: String? = null,
+        inIsolatedClientWorkspace: Boolean = false,
+        employerApproved: Boolean = false,
+    ): GovernanceDecision {
+        val maxRating = tier.maxAllowedContentRating
+        fun deny(en: String, fa: String) = GovernanceDecision(
+            allowed = false,
+            tier = tier,
+            effectiveMaxRating = maxRating,
+            reasonEn = en,
+            reasonFa = fa,
+        )
+
+        fun allow(en: String, fa: String) = GovernanceDecision(
+            allowed = true,
+            tier = tier,
+            effectiveMaxRating = maxRating,
+            reasonEn = en,
+            reasonFa = fa,
+        )
+
+        val normalizedPath = targetPathOrModule.orEmpty().lowercase()
+        val protectedPathTokens = listOf("afrina-core", "core/persona", "core/authority", "core/security", "editiongovernance", "license", "auth/")
+        if (protectedPathTokens.any { it in normalizedPath } && tier != AfrinaEditionTier.FOUNDER_MASTER) {
+            return deny(
+                en = "Protected AFRINA core/licensing/security path '$targetPathOrModule' is strictly reserved for FOUNDER_MASTER.",
+                fa = "مسیر حفاظتی هسته، مجوز یا امنیت '$targetPathOrModule' منحصراً در اختیار بنیان‌گذار (FOUNDER_MASTER) است.",
+            )
+        }
+
+        return when (action) {
+            FactoryGovernanceAction.USE_PUBLIC_ASSISTANT ->
+                allow("Standard assistant access allowed.", "دسترسی عمومی دستیار مجاز است.")
+
+            FactoryGovernanceAction.USE_PRO_CONTENT_TOOLS ->
+                if (tier == AfrinaEditionTier.BASIC) {
+                    deny(
+                        "Pro content production tools require PRO, ENTERPRISE, or FOUNDER_MASTER.",
+                        "ابزارهای پیشرفته تولید محتوا نیازمند نسخه PRO یا بالاتر است.",
+                    )
+                } else {
+                    allow("Pro content tools permitted.", "استفاده از ابزارهای حرفه‌ای مجاز است.")
+                }
+
+            FactoryGovernanceAction.DEVELOP_CLIENT_WEBSITE,
+            FactoryGovernanceAction.DEVELOP_CLIENT_ECOMMERCE,
+            FactoryGovernanceAction.DEVELOP_CLIENT_APPLICATION,
+            FactoryGovernanceAction.DIAGNOSE_OR_PATCH_CLIENT_PROJECT -> {
+                when {
+                    tier != AfrinaEditionTier.FOUNDER_MASTER && tier != AfrinaEditionTier.ENTERPRISE ->
+                        deny(
+                            "Client engineering and code modification require ENTERPRISE or FOUNDER_MASTER.",
+                            "توسعه نرم‌افزار و تغییر کد پروژه کارفرما نیازمند نسخه Enterprise یا Founder Master است.",
+                        )
+                    tier != AfrinaEditionTier.FOUNDER_MASTER && actorTenantId != targetTenantId ->
+                        deny(
+                            "Cross-tenant engineering denied ($actorTenantId cannot touch $targetTenantId).",
+                            "دسترسی مهندسی به فضای کاری مستاجر دیگر مسدود است.",
+                        )
+                    !inIsolatedClientWorkspace ->
+                        deny(
+                            "Client engineering action requires an isolated client workspace.",
+                            "عملیات برنامه‌نویسی کارفرما باید در فضای کاری ایزوله پروژه کارفرما انجام شود.",
+                        )
+                    tier != AfrinaEditionTier.FOUNDER_MASTER && !employerApproved ->
+                        deny(
+                            "Client code change requires explicit employer approval.",
+                            "اعمال تغییر در کد پروژه کارفرما نیازمند تایید صریح کارفرما است.",
+                        )
+                    else -> allow(
+                        "Isolated client project engineering permitted with change tracking.",
+                        "توسعه و اصلاح کد در پروژه ایزوله کارفرما با ثبت تاریخچه و امکان بازگشت مجاز است.",
+                    )
+                }
+            }
+
+            FactoryGovernanceAction.CREATE_WHITE_LABEL_TWIN_ORDER,
+            FactoryGovernanceAction.CREATE_ECOSYSTEM_AI_OR_PERSONA,
+            FactoryGovernanceAction.MODIFY_AFRINA_CORE_SYSTEM,
+            FactoryGovernanceAction.MODIFY_GOVERNANCE_OR_LICENSING -> {
+                if (tier == AfrinaEditionTier.FOUNDER_MASTER) {
+                    allow(
+                        "Founder sovereign governance action allowed for FOUNDER_MASTER.",
+                        "عملیات حاکمیتی بنیان‌گذار برای FOUNDER_MASTER مجاز است.",
+                    )
+                } else {
+                    deny(
+                        "IMMUTABLE GOVERNANCE BLOCK: '${action.name}' is strictly restricted to FOUNDER_MASTER.",
+                        "محدودیت غیرقابل تغییر حاکمیتی: عملیات '${action.name}' فقط در نسخه AFRINA MASTER بنیان‌گذار مجاز است.",
                     )
                 }
             }

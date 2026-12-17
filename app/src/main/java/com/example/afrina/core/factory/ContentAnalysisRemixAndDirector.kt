@@ -47,12 +47,18 @@ object VoiceTextContentCommandParser {
         val clean = rawCommand.trim().ifBlank { "معرفی خلاقانه محصول آفرینا" }
         val lower = clean.lowercase()
 
+        val hasSalesKeyword = "فروش" in lower || "تبلیغ" in lower || "تخفیف" in lower ||
+            "سفارش" in lower || "sales" in lower || "promo" in lower || "offer" in lower
+        val hasSixtyKeyword = "۶۰" in lower || "60" in lower || "یک دقیقه" in lower || "1 min" in lower
+
         val deliverable = explicitDeliverableType ?: when {
             "استوری" in lower || "story" in lower || "stories" in lower -> ContentDeliverableType.STORY
+            hasSalesKeyword && (hasSixtyKeyword || "ریلز" in lower || "ریلیز" in lower || "reel" in lower) -> ContentDeliverableType.SALES_REEL_60S
             "ریلز" in lower || "ریلیز" in lower || "reel" in lower -> ContentDeliverableType.REEL
             "شورت" in lower || "short" in lower -> ContentDeliverableType.YOUTUBE_SHORT
             "یوتیوب" in lower || "youtube" in lower -> ContentDeliverableType.YOUTUBE_LONG
             "تلگرام" in lower || "telegram" in lower -> ContentDeliverableType.TELEGRAM_POST
+            hasSalesKeyword && hasSixtyKeyword -> ContentDeliverableType.SALES_REEL_60S
             else -> ContentDeliverableType.REEL
         }
 
@@ -80,7 +86,7 @@ object VoiceTextContentCommandParser {
         } ?: deliverable.defaultDurationSeconds
 
         val toneDial = when {
-            "پرانرژی" in lower || "وایرال" in lower || "هیجان" in lower || "فروش" in lower || "viral" in lower -> 0.85f
+            "پرانرژی" in lower || "وایرال" in lower || "هیجان" in lower || "فروش" in lower || "sales" in lower || "viral" in lower -> 0.85f
             "علمی" in lower || "تخصصی" in lower || "آموزشی" in lower || "مستند" in lower || "formal" in lower -> 0.25f
             else -> 0.55f
         }
@@ -234,21 +240,40 @@ class FirebaseAiScriptPlanner(
             if (sourceFacts.isNotEmpty()) {
                 appendLine("Authorized Facts: ${sourceFacts.joinToString("; ")}")
             }
-            appendLine(
-                "Respond ONLY with JSON object keys: title, hookFa, centralMessageFa, ctaFa, captionFa, sceneNarrations (array of 3-4 short Persian lines), hashtags (array of 3-5 words without #)."
-            )
+            if (deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                appendLine("Structure as a 5-stage 60-second Persian conversion sales funnel: (1) Hook & Pain Point 0-12s, (2) Product Solution 12-24s, (3) Key Benefits & Proof 24-36s, (4) Special Offer & Guarantee 36-48s, (5) Strong Sales CTA 48-60s.")
+                appendLine(
+                    "Respond ONLY with JSON object keys: title, hookFa, centralMessageFa, ctaFa, captionFa, sceneNarrations (array of exactly 5 punchy Persian sales lines), hashtags (array of 4-6 sales & Persian words without #)."
+                )
+            } else {
+                appendLine(
+                    "Respond ONLY with JSON object keys: title, hookFa, centralMessageFa, ctaFa, captionFa, sceneNarrations (array of 3-4 short Persian lines), hashtags (array of 3-5 words without #)."
+                )
+            }
         }
         return runCatching {
             val response = try {
-                withTimeout(25_000L) { primaryModel.generateContent(prompt) }
+                withTimeout(15_000L) { primaryModel.generateContent(prompt) }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                withTimeout(35_000L) { fallbackModel.generateContent(prompt) }
+                try {
+                    withTimeout(20_000L) { fallbackModel.generateContent(prompt) }
+                } catch (fallbackTimeout: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w("FirebaseAiScriptPlanner", "Fallback timed out; using local planner")
+                    return@runCatching null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (isTransient(e)) {
-                    withTimeout(35_000L) { fallbackModel.generateContent(prompt) }
+                    try {
+                        withTimeout(20_000L) { fallbackModel.generateContent(prompt) }
+                    } catch (fallbackTimeout: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        Log.w("FirebaseAiScriptPlanner", "Fallback timed out after transient error; using local planner")
+                        return@runCatching null
+                    }
                 } else {
                     throw e
                 }
@@ -256,7 +281,7 @@ class FirebaseAiScriptPlanner(
             val raw = response.text?.trim().orEmpty()
             if (raw.isBlank()) null else JSONObject(raw)
         }.onFailure { err ->
-            if (err is CancellationException) throw err
+            if (err is CancellationException && err !is TimeoutCancellationException) throw err
             Log.w("FirebaseAiScriptPlanner", "Falling back to local planner: ${err.message}")
         }.getOrNull()
     }
@@ -281,15 +306,27 @@ class FirebaseAiScriptPlanner(
         }
         return runCatching {
             val response = try {
-                withTimeout(25_000L) { primaryModel.generateContent(prompt) }
+                withTimeout(15_000L) { primaryModel.generateContent(prompt) }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                withTimeout(35_000L) { fallbackModel.generateContent(prompt) }
+                try {
+                    withTimeout(20_000L) { fallbackModel.generateContent(prompt) }
+                } catch (fallbackTimeout: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w("FirebaseAiScriptPlanner", "Translation fallback timed out; using local dubbing")
+                    return@runCatching null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (isTransient(e)) {
-                    withTimeout(35_000L) { fallbackModel.generateContent(prompt) }
+                    try {
+                        withTimeout(20_000L) { fallbackModel.generateContent(prompt) }
+                    } catch (fallbackTimeout: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        Log.w("FirebaseAiScriptPlanner", "Translation fallback timed out after transient error")
+                        return@runCatching null
+                    }
                 } else {
                     throw e
                 }
@@ -297,7 +334,7 @@ class FirebaseAiScriptPlanner(
             val raw = response.text?.trim().orEmpty()
             if (raw.isBlank()) null else JSONObject(raw)
         }.onFailure { err ->
-            if (err is CancellationException) throw err
+            if (err is CancellationException && err !is TimeoutCancellationException) throw err
             Log.w("FirebaseAiScriptPlanner", "Falling back to local dubbing translation: ${err.message}")
         }.getOrNull()
     }
@@ -364,11 +401,15 @@ class ContentAnalysisRemixAndDirector(
         val sceneCount = when (command.deliverableType) {
             ContentDeliverableType.STORY -> 3
             ContentDeliverableType.REEL, ContentDeliverableType.YOUTUBE_SHORT -> 4
+            ContentDeliverableType.SALES_REEL_60S -> 5
             ContentDeliverableType.YOUTUBE_LONG -> 5
             ContentDeliverableType.TELEGRAM_POST -> 3
         }
         val perSceneMs = ((command.targetDurationSeconds * 1_000L) / sceneCount)
-            .coerceIn(2_500L, 12_000L)
+            .coerceIn(
+                com.example.afrina.core.video.VideoExportLimits.MIN_IMAGE_DURATION_MS,
+                com.example.afrina.core.video.VideoExportLimits.MAX_IMAGE_DURATION_MS,
+            )
 
         val tonePlan = ToneScriptGenerator.generate(
             projectTitle = command.topic,
@@ -379,6 +420,22 @@ class ContentAnalysisRemixAndDirector(
             bpm = 120,
             beatSyncEnabled = false,
         )
+
+        val salesFallbackNarrations = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+            val offerText = command.salesOfferHighlight?.takeIf { it.isNotBlank() }
+                ?: "شرایط ویژه فروش و تضمین اصالت و کیفیت برای سفارش امروز"
+            val ctaLine = command.salesCtaText?.takeIf { it.isNotBlank() }
+                ?: "همین الان عدد ۱ را دایرکت بفرست یا از لینک بیو سفارش بده!"
+            listOf(
+                "هنوز برای ${command.topic} دنبال یک انتخاب مطمئن و به‌صرفه هستی؟ این ۶۰ ثانیه دقیقاً برای توست!",
+                "با ${command.topic} دقیقاً همون کیفیتی رو می‌گیری که هم در زمانت صرفه‌جویی می‌کنه و هم نتیجه ملموس می‌ده.",
+                "کیفیت ساخت بالا، تجربه رضایت مشتریان قبلی و پشتیبانی پاسخ‌گو؛ همه‌چیز برای یک خرید مطمئن آماده است.",
+                "$offerText — این فرصت محدود برای سفارش‌های امروز فعاله!",
+                ctaLine,
+            )
+        } else {
+            tonePlan.slideCaptions
+        }
 
         val origin: String
         val finalTitle: String
@@ -394,7 +451,9 @@ class ContentAnalysisRemixAndDirector(
             finalTitle = geminiJson.optString("title").ifBlank { command.topic }
             hookOrConcept = geminiJson.optString("hookFa").ifBlank { tonePlan.globalCaption }
             centralMessage = geminiJson.optString("centralMessageFa").ifBlank { "روایت اصیل ${command.topic}" }
-            callToAction = geminiJson.optString("ctaFa").ifBlank { "ذخیره و ارسال برای دوستان!" }
+            callToAction = geminiJson.optString("ctaFa").ifBlank {
+                command.salesCtaText?.takeIf { it.isNotBlank() } ?: "ذخیره و ارسال برای دوستان!"
+            }
             customCaption = geminiJson.optString("captionFa").takeIf { it.isNotBlank() }
             val jsonArr = geminiJson.optJSONArray("sceneNarrations")
             val parsedLines = mutableListOf<String>()
@@ -403,7 +462,13 @@ class ContentAnalysisRemixAndDirector(
                     jsonArr.optString(i).takeIf { it.isNotBlank() }?.let { parsedLines += it }
                 }
             }
-            narrations = if (parsedLines.isNotEmpty()) parsedLines else tonePlan.slideCaptions
+            narrations = if (parsedLines.isEmpty()) {
+                salesFallbackNarrations
+            } else if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S && parsedLines.size < sceneCount) {
+                (parsedLines + salesFallbackNarrations.drop(parsedLines.size)).take(sceneCount)
+            } else {
+                parsedLines.take(sceneCount)
+            }
             val hashArr = geminiJson.optJSONArray("hashtags")
             val parsedHashes = mutableListOf<String>()
             if (hashArr != null) {
@@ -418,31 +483,74 @@ class ContentAnalysisRemixAndDirector(
             hookOrConcept = when (command.deliverableType) {
                 ContentDeliverableType.STORY -> "استوری سریع ۱۵ ثانیه‌ای: ${command.topic}"
                 ContentDeliverableType.REEL -> "قلاب ۳ ثانیه اول ریلز: ${tonePlan.globalCaption}"
+                ContentDeliverableType.SALES_REEL_60S -> "قیف فروش ۶۰ ثانیه‌ای (۵ صحنه): ${command.topic}"
                 ContentDeliverableType.YOUTUBE_SHORT -> "شورتس ۹:۱۶ با ریتم تند: ${command.topic}"
                 ContentDeliverableType.YOUTUBE_LONG -> "تحلیل جامع یوتیوب: ${command.topic}"
                 ContentDeliverableType.TELEGRAM_POST -> "پست خلاصه و کاربردی تلگرام: ${command.topic}"
             }
-            centralMessage = "ارائه محتوای اصیل درباره ${command.topic} برای ${command.targetPlatform.displayNameFa}"
-            callToAction = when (command.targetPlatform) {
-                SocialPlatform.INSTAGRAM -> "این ریلز را ذخیره کن و نظرت را بنویس!"
-                SocialPlatform.YOUTUBE -> "کانال را سابسکرایب کن و ویدئوی بعدی را ببین."
-                SocialPlatform.TELEGRAM -> "با کانال به اشتراک بگذارید و نظر بدهید."
+            centralMessage = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                "ریلز فروش ۶۰ ثانیه‌ای ۵ مرحله‌ای برای ${command.topic} (${command.targetPlatform.displayNameFa})"
+            } else {
+                "ارائه محتوای اصیل درباره ${command.topic} برای ${command.targetPlatform.displayNameFa}"
             }
-            narrations = tonePlan.slideCaptions
+            callToAction = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                command.salesCtaText?.takeIf { it.isNotBlank() }
+                    ?: "همین الان عدد ۱ را دایرکت بفرست یا از لینک بیو سفارش خودت را ثبت کن!"
+            } else {
+                when (command.targetPlatform) {
+                    SocialPlatform.INSTAGRAM -> "این ریلز را ذخیره کن و نظرت را بنویس!"
+                    SocialPlatform.YOUTUBE -> "کانال را سابسکرایب کن و ویدئوی بعدی را ببین."
+                    SocialPlatform.TELEGRAM -> "با کانال به اشتراک بگذارید و نظر بدهید."
+                }
+            }
+            narrations = salesFallbackNarrations
             customCaption = null
-            customHashtags = listOf("آفرینا", command.deliverableType.name.lowercase(), "تولید_محتوا")
+            customHashtags = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                listOf("فروش_اینستاگرام", "ریلز_۶۰_ثانیه", "پیشنهاد_ویژه", "خرید_آنلاین", "آفرینا")
+            } else {
+                listOf("آفرینا", command.deliverableType.name.lowercase(), "تولید_محتوا")
+            }
         }
+
+        val salesStageTitles = listOf(
+            "۱. قلاب توجه و نیاز مخاطب (۰–۱۲ ثانیه)",
+            "۲. معرفی محصول و راه‌حل (۱۲–۲۴ ثانیه)",
+            "۳. مزیت رقابتی و اعتماد (۲۴–۳۶ ثانیه)",
+            "۴. پیشنهاد ویژه و تضمین (۳۶–۴۸ ثانیه)",
+            "۵. فراخوان فروش فوری CTA (۴۸–۶۰ ثانیه)",
+        )
+        val salesVisualDirections = listOf(
+            "کلوزآپ پرانرژی محصول + تیتر درشت قلاب",
+            "نمایش کاربرد واقعی محصول در کادر عمودی ۹:۱۶",
+            "نمای جزئیات کیفیت، بسته‌بندی و رضایت مشتری",
+            "کارت پیشنهاد ویژه، قیمت/تخفیف و نشان تضمین",
+            "تیتر CTA پررنگ + فلش راهنمای دایرکت و سفارش",
+        )
 
         val scenes = narrations.mapIndexed { idx, line ->
             val sourceAsset = authorizedAssets.getOrNull(idx % authorizedAssets.size.coerceAtLeast(1))
                 .takeIf { command.productionMode != ProductionMode.PURE_AI_GENERATION }
             val needsAi = command.productionMode == ProductionMode.PURE_AI_GENERATION ||
                 (command.productionMode == ProductionMode.HYBRID_PRODUCTION && (sourceAsset == null || idx % 2 == 1))
+            val sceneTitle = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                salesStageTitles.getOrElse(idx) { "صحنه فروش ${idx + 1}" }
+            } else if (idx == 0) {
+                "قلاب آغازین (Hook)"
+            } else if (idx == narrations.lastIndex) {
+                "جمع‌بندی و CTA"
+            } else {
+                "صحنه ${idx + 1}"
+            }
+            val visualDir = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
+                salesVisualDirections.getOrElse(idx) { "نمایی تبلیغاتی از ${command.topic}" }
+            } else {
+                tonePlan.bRollTags.getOrElse(idx) { "نمایی پویا از ${command.topic}" }
+            }
             SceneSegmentSpec(
                 sceneIndex = idx + 1,
-                sceneTitle = if (idx == 0) "قلاب آغازین (Hook)" else if (idx == narrations.lastIndex) "جمع‌بندی و CTA" else "صحنه ${idx + 1}",
+                sceneTitle = sceneTitle,
                 narrationLineFa = line,
-                visualDirection = tonePlan.bRollTags.getOrElse(idx) { "نمایی پویا از ${command.topic}" },
+                visualDirection = visualDir,
                 soundDirection = if (idx == 0) "ضرب‌آهنگ آغازین پرانرژی (-14 LUFS)" else "موسیقی پس‌زمینه ملایم زیر نریشن",
                 durationMs = perSceneMs,
                 sourceAssetId = sourceAsset?.assetId,
@@ -579,7 +687,10 @@ class ContentAnalysisRemixAndDirector(
         if (imageUriStrings.isEmpty()) return null
         val script = job.scriptPlan ?: return null
         val scenes = script.scenes.ifEmpty { return null }
-        val effectiveDurationPerSlide = scenes.firstOrNull()?.durationMs?.coerceIn(2_000L, 10_000L) ?: 3_000L
+        val effectiveDurationPerSlide = scenes.firstOrNull()?.durationMs?.coerceIn(
+            com.example.afrina.core.video.VideoExportLimits.MIN_IMAGE_DURATION_MS,
+            com.example.afrina.core.video.VideoExportLimits.MAX_IMAGE_DURATION_MS,
+        ) ?: 3_000L
 
         val videoItems = scenes.mapIndexed { idx, scene ->
             val uri = imageUriStrings[idx % imageUriStrings.size]
@@ -619,6 +730,7 @@ class ContentAnalysisRemixAndDirector(
                 position = SubtitlePosition.BOTTOM,
                 alignment = SubtitleTextAlignment.AUTO_BIDI,
                 kineticCaptionsEnabled = job.deliverableType == ContentDeliverableType.REEL ||
+                    job.deliverableType == ContentDeliverableType.SALES_REEL_60S ||
                     job.deliverableType == ContentDeliverableType.STORY,
             ),
             subtitleCues = timedCues,
