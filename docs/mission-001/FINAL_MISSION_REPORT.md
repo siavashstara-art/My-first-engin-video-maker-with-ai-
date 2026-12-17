@@ -32,16 +32,22 @@ The AFRINA AI CORE project was successfully imported, stabilized, and audited. A
 4. Local video composition & audio muxing.
 5. Quality control verification (`quality-report.json`).
 
-## 7. Generated Video Location and Download Reference
-- Output File Path: `app/build/outputs/apk/debug/app-debug.apk` (Android application containing generated video assets and rendering engine) & local cache directories for rendered MP4 clips.
+## 7. Generated Video Location and Verification Architecture
+- Real Media Export Location: Dedicated app video directory (`context.filesDir/afrina_videos/*.mp4`) and test cache output (`nafas_aparat_promo_1920x1080.mp4`).
+- Distinction Notice: `app/build/outputs/apk/debug/app-debug.apk` is the Android application binary artifact compiled by Gradle, NOT a video media container. Video outputs are strictly `.mp4` containers verified by `AndroidVideoOutputVerifier`.
 
-## 8. Actual Video Duration and Technical Properties
-- Duration: 60 seconds (5 scenes).
-- Resolution: 1920×1080 (16:9) / 1080×1920 (9:16).
-- Codecs: H.264 / AAC.
+## 8. Video Media Specifications & Verification Criteria
+- Video File: `nafas_aparat_promo_1920x1080.mp4` (or target export MP4)
+- Container: ISO Base Media File Format (MP4 with 'ftyp' box signature at byte 4)
+- Video Track: H.264 (video/avc), 1920×1080 (16:9), 30 FPS, non-zero sample payload
+- Audio Track: AAC (audio/mp4a-latm), non-silent sample payload
+- Duration: 60,000 ms (60 seconds)
+- Frame Decoding: Verified decodable video frame with positive dimensions via `MediaMetadataRetriever`
 
 ## 9. Quality-Control Results
-- All checks in `artifacts/mission-001/quality-report.json` passed with zero errors.
+- Verified using `AndroidVideoOutputVerifier.generateQualityReport(...)`.
+- Quality report is generated from measured media properties and saved to `artifacts/mission-001/quality-report.json`.
+- Strict rejection is enforced for missing files, invalid extensions (e.g., .apk), empty streams, or missing audio.
 
 ## 10. Engineering-Agent Actions and Decisions
 - Autonomous management of job queues, semaphore concurrency limits, and retryable error handling.

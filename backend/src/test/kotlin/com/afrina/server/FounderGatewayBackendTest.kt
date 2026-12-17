@@ -37,7 +37,7 @@ class FounderGatewayBackendTest {
             accessTokenTtlSeconds = 120L,
             refreshTokenTtlSeconds = 3600L,
         )
-        val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs })
+        val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs }, clearExistingData = true)
         application {
             afrinaModule(config = config, store = store)
         }

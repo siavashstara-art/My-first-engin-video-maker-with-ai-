@@ -68,7 +68,7 @@ class AiFactoryAndPlatformBackendTest {
             appRateLimitPerMinute = 5,
             endpointRateLimitPerMinute = 100,
         )
-        val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs })
+        val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs }, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(
             ipLimitPerMinute = 100,
             userLimitPerMinute = 100,
@@ -315,7 +315,7 @@ class AiFactoryAndPlatformBackendTest {
             geminiApiKey = "", // Missing key!
             localStorageDir = storageDir,
         )
-        val store = GatewayBackendStore(config = config)
+        val store = GatewayBackendStore(config = config, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(100, 100, 100, 100)
         val platform = DeveloperPlatformService(config, store, rateLimiter)
         val jobs = JobAndAiExecutionService(config, store, platform)
@@ -360,7 +360,7 @@ class AiFactoryAndPlatformBackendTest {
             geminiApiKey = "test-gemini-upstream-key",
             localStorageDir = storageDir,
         )
-        val store = GatewayBackendStore(config = config)
+        val store = GatewayBackendStore(config = config, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(100, 100, 100, 100)
         val platform = DeveloperPlatformService(config, store, rateLimiter)
         val jobs = JobAndAiExecutionService(config, store, platform, fakeUpstream)

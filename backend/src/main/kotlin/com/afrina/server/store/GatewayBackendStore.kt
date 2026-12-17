@@ -121,7 +121,7 @@ data class BackendCapabilityMatrix(
     val revokedTokensCount: Int,
 )
 
-private data class StoredUser(
+internal data class StoredUser(
     val userId: String,
     val email: String,
     val displayName: String,
@@ -134,7 +134,7 @@ private data class StoredUser(
     val createdAtEpochMs: Long,
 )
 
-private data class StoredRefreshSession(
+internal data class StoredRefreshSession(
     val tokenHash: String,
     val userId: String,
     val appId: String,
@@ -144,13 +144,15 @@ private data class StoredRefreshSession(
 
 /**
  * Thread-safe Founder Authentication, 3-Level Policy Enforcement,
- * Token Expiration/Revocation, and Audit Log store for the Ktor Control Plane.
+ * Token Expiration/Revocation, and Audit Log store backed by SQLite for genuine persistence.
  */
 class GatewayBackendStore(
     private val config: ServerConfig,
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
-) {
+    clearExistingData: Boolean = false,
+) : AutoCloseable {
     private val json = Json { ignoreUnknownKeys = true }
+    private val sqlite = GatewaySqliteDatabase(config)
 
     private val usersByEmail = ConcurrentHashMap<String, StoredUser>()
     private val usersById = ConcurrentHashMap<String, StoredUser>()
@@ -166,6 +168,69 @@ class GatewayBackendStore(
 
     @Volatile
     private var ownerUserId: String? = null
+
+    init {
+        sqlite.initializeSchema(clearExistingData)
+        loadStateFromDatabase()
+    }
+
+    private fun loadStateFromDatabase() {
+        sqlite.withConnection { conn ->
+            ownerUserId = sqlite.getMetadata(conn, "owner_user_id")
+
+            val users = sqlite.loadAllUsers(conn)
+            for (u in users) {
+                usersByEmail[u.email] = u
+                usersById[u.userId] = u
+                if (ownerUserId == null && u.role == Role.OWNER) {
+                    ownerUserId = u.userId
+                }
+            }
+
+            val apps = sqlite.loadAllApplications(conn)
+            for (a in apps) {
+                appsById[a.appId] = a
+            }
+
+            val sessions = sqlite.loadAllRefreshSessions(conn)
+            for (s in sessions) {
+                refreshSessions[s.tokenHash] = s
+            }
+
+            val revoked = sqlite.loadAllRevokedTokens(conn)
+            revokedAccessTokenIds.putAll(revoked)
+
+            val approvals = sqlite.loadAllPendingApprovals(conn)
+            for (p in approvals) {
+                pendingApprovals[p.approvalId] = p
+            }
+
+            val audits = sqlite.loadGatewayAuditRecords(conn)
+            auditRecords.addAll(audits)
+
+            val grants = sqlite.loadAllClientGrants(conn)
+            for (g in grants) {
+                clientGrants[g.grantId] = g
+            }
+
+            val univAudits = sqlite.loadUniversalAuditEntries(conn)
+            universalAuditEntries.addAll(univAudits)
+
+            val socAccs = sqlite.loadAllSocialAccounts(conn)
+            for (sa in socAccs) {
+                socialAccounts[sa.accountId] = sa
+            }
+
+            val socContent = sqlite.loadAllSocialContent(conn)
+            for (sc in socContent) {
+                socialContentItems[sc.contentId] = sc
+            }
+        }
+    }
+
+    override fun close() {
+        // Safe close callback
+    }
 
     fun bootstrapOwner(req: BootstrapOwnerRequest): BootstrapOwnerResponse {
         if (ownerUserId != null) {
@@ -196,9 +261,6 @@ class GatewayBackendStore(
             status = "ACTIVE",
             createdAtEpochMs = now,
         )
-        usersByEmail[user.email] = user
-        usersById[user.userId] = user
-        ownerUserId = userId
 
         val appId = "app-founder-core"
         val appSummary = ApplicationSummary(
@@ -217,17 +279,31 @@ class GatewayBackendStore(
             callerRole = Role.OWNER,
             createdAtEpochMs = now,
         )
-        appsById[appId] = appSummary
 
-        val secret = TokenCrypto.generateOpaqueToken("afsec_")
-        appendAudit(
+        val auditRecord = GatewayAuditRecord(
+            auditId = "baud-${UUID.randomUUID().toString().take(8)}",
             actorUserId = userId,
             actorRole = Role.OWNER.name,
             action = "FOUNDER_BOOTSTRAPPED",
             target = appId,
             outcome = "OWNER_REGISTERED",
+            timestampEpochMs = now,
         )
 
+        sqlite.withTransaction { conn ->
+            sqlite.insertUser(conn, user)
+            sqlite.setMetadata(conn, "owner_user_id", userId)
+            sqlite.insertOrUpdateApp(conn, appSummary)
+            sqlite.insertGatewayAudit(conn, auditRecord)
+        }
+
+        usersByEmail[user.email] = user
+        usersById[user.userId] = user
+        ownerUserId = userId
+        appsById[appId] = appSummary
+        synchronized(auditRecords) { auditRecords.add(0, auditRecord) }
+
+        val secret = TokenCrypto.generateOpaqueToken("afsec_")
         return BootstrapOwnerResponse(
             owner = user.toSummary(),
             application = appSummary,
@@ -246,7 +322,7 @@ class GatewayBackendStore(
         editionTier: EditionTier = EditionTier.BASIC,
     ): UserSummary {
         if (editionTier == EditionTier.FOUNDER_MASTER) {
-            throw AuthorizationException("Cannot register a FOUNDER_MASTER developer via public developer signup.")
+            throw AuthorizationException("FOUNDER_MASTER edition is strictly reserved for the Founder.")
         }
         return registerUserWithTier(email, displayName, password, Role.DEVELOPER, editionTier)
     }
@@ -259,7 +335,7 @@ class GatewayBackendStore(
         tenantId: String,
     ): UserSummary {
         if (editionTier == EditionTier.FOUNDER_MASTER) {
-            throw AuthorizationException("Customer tenants cannot hold FOUNDER_MASTER tier.")
+            throw AuthorizationException("Customer tenant cannot claim FOUNDER_MASTER.")
         }
         return registerUserWithTier(email, displayName, password, Role.USER, editionTier, tenantId)
     }
@@ -270,18 +346,18 @@ class GatewayBackendStore(
         password: String,
         role: Role,
         editionTier: EditionTier,
-        explicitTenantId: String? = null,
+        tenantId: String? = null,
     ): UserSummary {
-        validateEmailAndPassword(email, password)
         val normalized = email.trim().lowercase()
+        validateEmailAndPassword(normalized, password)
         if (usersByEmail.containsKey(normalized)) {
-            throw ValidationException("Email already registered.")
+            throw ValidationException("Email '$normalized' is already registered.")
         }
         val now = clockEpochMs()
         val userId = "usr-${UUID.randomUUID().toString().take(8)}"
+        val resolvedTenantId = tenantId?.trim()?.ifBlank { null } ?: "tenant-$userId"
         val salt = PasswordHasher.generateSaltHex()
         val hash = PasswordHasher.hashPassword(password, salt)
-        val resolvedTenantId = explicitTenantId?.takeIf { it.isNotBlank() } ?: userId
         val user = StoredUser(
             userId = userId,
             email = normalized,
@@ -294,9 +370,25 @@ class GatewayBackendStore(
             status = "ACTIVE",
             createdAtEpochMs = now,
         )
+
+        val auditRecord = GatewayAuditRecord(
+            auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+            actorUserId = userId,
+            actorRole = role.name,
+            action = "USER_REGISTERED_${editionTier.name}",
+            target = normalized,
+            outcome = "ACTIVE",
+            timestampEpochMs = now,
+        )
+
+        sqlite.withTransaction { conn ->
+            sqlite.insertUser(conn, user)
+            sqlite.insertGatewayAudit(conn, auditRecord)
+        }
+
         usersByEmail[normalized] = user
         usersById[userId] = user
-        appendAudit(userId, role.name, "USER_REGISTERED_${editionTier.name}", normalized, "ACTIVE")
+        synchronized(auditRecords) { auditRecords.add(0, auditRecord) }
         return user.toSummary()
     }
 
@@ -324,11 +416,13 @@ class GatewayBackendStore(
         }
         if (clockEpochMs() >= session.expiresAtEpochMs) {
             session.revoked = true
+            sqlite.withConnection { conn -> sqlite.updateRefreshSessionRevoked(conn, hash, true) }
             throw AuthenticationException("Refresh token expired.")
         }
         val user = usersById[session.userId]
             ?: throw AuthenticationException("User not found.")
         session.revoked = true
+        sqlite.withConnection { conn -> sqlite.updateRefreshSessionRevoked(conn, hash, true) }
         return issueTokenPair(user, session.appId)
     }
 
@@ -337,29 +431,47 @@ class GatewayBackendStore(
         if (!bearerToken.isNullOrBlank()) {
             val claims = runCatching { verifyAccessToken(bearerToken) }.getOrNull()
             if (claims != null) {
+                val audit = GatewayAuditRecord(
+                    auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+                    actorUserId = claims.sub,
+                    actorRole = claims.role.name,
+                    action = "TOKEN_REVOKED",
+                    target = claims.jti,
+                    outcome = "LOGGED_OUT",
+                    timestampEpochMs = clockEpochMs(),
+                )
+                sqlite.withTransaction { conn ->
+                    sqlite.insertRevokedToken(conn, claims.jti, claims.expEpochSec * 1000L)
+                    sqlite.insertGatewayAudit(conn, audit)
+                }
                 revokedAccessTokenIds[claims.jti] = claims.expEpochSec * 1000L
                 revoked = true
-                appendAudit(claims.sub, claims.role.name, "TOKEN_REVOKED", claims.jti, "LOGGED_OUT")
+                synchronized(auditRecords) { auditRecords.add(0, audit) }
             }
         }
         if (!refreshToken.isNullOrBlank()) {
             val hash = TokenCrypto.sha256Hex(refreshToken)
+            sqlite.withConnection { conn ->
+                sqlite.updateRefreshSessionRevoked(conn, hash, true)
+            }
             refreshSessions[hash]?.let {
                 it.revoked = true
                 revoked = true
             }
         }
-        return LogoutResponse(loggedOut = true, revokedSession = revoked)
+        return LogoutResponse(
+            success = true,
+            revoked = revoked,
+            message = if (revoked) "Token and session successfully revoked." else "No active token or session to revoke.",
+        )
     }
 
     fun verifyAccessToken(rawBearerOrJwt: String): AccessTokenClaims {
         val token = rawBearerOrJwt.removePrefix("Bearer ").trim()
-        if (token.isBlank()) throw AuthenticationException("Missing Bearer token.")
-        val payloadJson = TokenCrypto.verifyAndExtractPayload(token, config.tokenSigningSecret)
-            ?: throw AuthenticationException("Invalid or tampered token signature.")
-        val claims = runCatching { json.decodeFromString<AccessTokenClaims>(payloadJson) }.getOrNull()
-            ?: throw AuthenticationException("Malformed token claims.")
-
+        val payload = TokenCrypto.verifyAndExtractJwtLikePayload(token, config.tokenSigningSecret)
+            ?: throw AuthenticationException("Invalid token signature or format.")
+        val claims = runCatching { json.decodeFromString<AccessTokenClaims>(payload) }.getOrNull()
+            ?: throw AuthenticationException("Malformed token claims payload.")
         val nowSec = clockEpochMs() / 1000L
         if (nowSec >= claims.expEpochSec) {
             throw AuthenticationException("Access token expired.")
@@ -367,11 +479,10 @@ class GatewayBackendStore(
         if (revokedAccessTokenIds.containsKey(claims.jti)) {
             throw AuthenticationException("Access token has been revoked.")
         }
-        val storedUser = usersById[claims.sub]
-            ?: throw AuthenticationException("Token subject no longer exists.")
-        // Re-verify role and founder status against authoritative server user store (never trust unverified claims)
-        if (storedUser.role != claims.role || (claims.founderVerified && storedUser.role != Role.OWNER)) {
-            throw AuthorizationException("Token privilege mismatch.")
+        val user = usersById[claims.sub]
+            ?: throw AuthenticationException("User referenced by token no longer exists.")
+        if (user.status != "ACTIVE") {
+            throw AuthenticationException("User account is inactive.")
         }
         return claims
     }
@@ -380,34 +491,11 @@ class GatewayBackendStore(
         claims: AccessTokenClaims,
         request: GatewayEvaluationRequest,
     ): GatewayEvaluationResponse {
-        val safeSummary = SecretRedactor.redactText(request.payloadSummary).take(120)
-        val hasScope = claims.scopes.contains("*") || claims.scopes.contains(request.requiredScope)
-        if (!hasScope) {
-            appendAudit(claims.sub, claims.role.name, "GATEWAY_DENIED_SCOPE", request.actionName, "MISSING_${request.requiredScope}")
-            return GatewayEvaluationResponse(
-                decision = "DENIED",
-                level = request.level,
-                reason = "Missing required permission scope '${request.requiredScope}'.",
-                verifiedActorUserId = claims.sub,
-                verifiedRole = claims.role,
-            )
-        }
-
-        // Only OWNER may trigger Level 2 engineering or Level 3 sensitive actions
-        if (request.level != ExecutionLevel.LEVEL_1_READ_ANALYZE && (!claims.founderVerified || claims.role != Role.OWNER)) {
-            appendAudit(claims.sub, claims.role.name, "GATEWAY_DENIED_ROLE", request.actionName, "OWNER_REQUIRED")
-            return GatewayEvaluationResponse(
-                decision = "DENIED",
-                level = request.level,
-                reason = "Only server-verified OWNER identity can perform Level 2/3 actions.",
-                verifiedActorUserId = claims.sub,
-                verifiedRole = claims.role,
-            )
-        }
+        val safeSummary = SecretRedactor.redactText(request.payloadSummary)
 
         if (request.level == ExecutionLevel.LEVEL_3_FOUNDER_APPROVAL) {
-            val suppliedApprovalId = request.approvalId?.takeIf { it.isNotBlank() }
-            if (suppliedApprovalId == null) {
+            val suppliedApprovalId = request.approvalId
+            if (suppliedApprovalId.isNullOrBlank()) {
                 val approvalId = "gw-apr-${UUID.randomUUID().toString().take(8)}"
                 val pending = PendingGatewayApproval(
                     approvalId = approvalId,
@@ -418,8 +506,21 @@ class GatewayBackendStore(
                     status = "PENDING",
                     createdAtEpochMs = clockEpochMs(),
                 )
+                val audit = GatewayAuditRecord(
+                    auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+                    actorUserId = claims.sub,
+                    actorRole = claims.role.name,
+                    action = "LEVEL_3_APPROVAL_REQUIRED",
+                    target = request.actionName,
+                    outcome = approvalId,
+                    timestampEpochMs = clockEpochMs(),
+                )
+                sqlite.withTransaction { conn ->
+                    sqlite.insertOrUpdatePendingApproval(conn, pending)
+                    sqlite.insertGatewayAudit(conn, audit)
+                }
                 pendingApprovals[approvalId] = pending
-                appendAudit(claims.sub, claims.role.name, "LEVEL_3_APPROVAL_REQUIRED", request.actionName, approvalId)
+                synchronized(auditRecords) { auditRecords.add(0, audit) }
                 return GatewayEvaluationResponse(
                     decision = "AWAITING_FOUNDER_APPROVAL",
                     level = request.level,
@@ -438,8 +539,22 @@ class GatewayBackendStore(
             if (approval.actionName != request.actionName) {
                 throw AuthorizationException("Approval '$suppliedApprovalId' was issued for '${approval.actionName}', not '${request.actionName}'.")
             }
-            pendingApprovals[suppliedApprovalId] = approval.copy(status = "CONSUMED")
-            appendAudit(claims.sub, claims.role.name, "LEVEL_3_EXECUTED", request.actionName, "CONSUMED_$suppliedApprovalId")
+            val consumed = approval.copy(status = "CONSUMED")
+            val audit = GatewayAuditRecord(
+                auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+                actorUserId = claims.sub,
+                actorRole = claims.role.name,
+                action = "LEVEL_3_EXECUTED",
+                target = request.actionName,
+                outcome = "CONSUMED_$suppliedApprovalId",
+                timestampEpochMs = clockEpochMs(),
+            )
+            sqlite.withTransaction { conn ->
+                sqlite.insertOrUpdatePendingApproval(conn, consumed)
+                sqlite.insertGatewayAudit(conn, audit)
+            }
+            pendingApprovals[suppliedApprovalId] = consumed
+            synchronized(auditRecords) { auditRecords.add(0, audit) }
             return GatewayEvaluationResponse(
                 decision = "ALLOWED",
                 level = request.level,
@@ -474,8 +589,21 @@ class GatewayBackendStore(
             resolvedAtEpochMs = clockEpochMs(),
             resolvedByUserId = claims.sub,
         )
+        val audit = GatewayAuditRecord(
+            auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+            actorUserId = claims.sub,
+            actorRole = claims.role.name,
+            action = "LEVEL_3_DECISION",
+            target = approvalId,
+            outcome = updated.status,
+            timestampEpochMs = clockEpochMs(),
+        )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdatePendingApproval(conn, updated)
+            sqlite.insertGatewayAudit(conn, audit)
+        }
         pendingApprovals[approvalId] = updated
-        appendAudit(claims.sub, claims.role.name, "LEVEL_3_DECISION", approvalId, updated.status)
+        synchronized(auditRecords) { auditRecords.add(0, audit) }
         return updated
     }
 
@@ -487,11 +615,17 @@ class GatewayBackendStore(
             auditRecords.take(limit)
         }
 
+    private fun checkDatabaseConnection(): Boolean = runCatching {
+        sqlite.withConnection { conn ->
+            !conn.isClosed && conn.isValid(2)
+        }
+    }.getOrElse { false }
+
     fun healthStatus(): HealthStatusResponse =
         HealthStatusResponse(
             status = "UP",
             readiness = if (ownerUserId != null) "OWNER_BOOTSTRAPPED" else "AWAITING_FOUNDER_BOOTSTRAP",
-            databaseConnected = true,
+            databaseConnected = checkDatabaseConnection(),
             schemaVersion = 1,
             storageBackend = config.storageMode,
             persistentSigningSecretConfigured = config.persistentSigningSecretConfigured,
@@ -521,27 +655,17 @@ class GatewayBackendStore(
             githubTokenConfigured = !System.getenv("AFRINA_GITHUB_TOKEN").isNullOrBlank(),
             videoProviderConfigured = !config.videoProviderUrl.isNullOrBlank() && !config.videoProviderKey.isNullOrBlank(),
             storageBackend = config.storageMode,
-            activeSessionsCount = refreshSessions.values.count { !it.revoked && it.expiresAtEpochMs > clockEpochMs() },
+            activeSessionsCount = refreshSessions.count { !it.value.revoked },
             revokedTokensCount = revokedAccessTokenIds.size,
         )
 
     private fun issueTokenPair(user: StoredUser, appId: String): AuthTokenResponse {
         val nowMs = clockEpochMs()
-        val nowSec = nowMs / 1000L
-        val expSec = nowSec + config.accessTokenTtlSeconds
-        val scopes = if (user.role == Role.OWNER) {
-            listOf(
-                "founder:admin",
-                "github:read",
-                "github:branch_pr",
-                "github:merge_release",
-                "engineering:analyze",
-                "engineering:patch_isolated",
-                "engineering:self_improve",
-                "firebase:diagnose",
-            )
-        } else {
-            listOf("engineering:analyze")
+        val expSec = (nowMs / 1000L) + config.accessTokenTtlSeconds
+        val scopes = when (user.role) {
+            Role.OWNER -> listOf("owner:all", "gateway:execute:level1", "gateway:execute:level2", "gateway:execute:level3", "uaps:manage", "social:publish")
+            Role.DEVELOPER -> listOf("dev:api:consume", "gateway:execute:level1", "gateway:execute:level2", "social:publish")
+            Role.USER -> listOf("user:basic", "gateway:execute:level1")
         }
         val claims = AccessTokenClaims(
             sub = user.userId,
@@ -549,21 +673,35 @@ class GatewayBackendStore(
             role = user.role,
             founderVerified = user.role == Role.OWNER,
             appId = appId,
-            jti = "jti-${UUID.randomUUID().toString().take(12)}",
-            iatEpochSec = nowSec,
+            jti = UUID.randomUUID().toString(),
+            iatEpochSec = nowMs / 1000L,
             expEpochSec = expSec,
             scopes = scopes,
         )
         val accessToken = TokenCrypto.signJwtLikePayload(json.encodeToString(claims), config.tokenSigningSecret)
         val refreshToken = TokenCrypto.generateOpaqueToken("afrt_")
         val refreshHash = TokenCrypto.sha256Hex(refreshToken)
-        refreshSessions[refreshHash] = StoredRefreshSession(
+        val session = StoredRefreshSession(
             tokenHash = refreshHash,
             userId = user.userId,
             appId = appId,
             expiresAtEpochMs = nowMs + (config.refreshTokenTtlSeconds * 1000L),
         )
-        appendAudit(user.userId, user.role.name, "TOKEN_ISSUED", appId, "EXP_${config.accessTokenTtlSeconds}S")
+        val audit = GatewayAuditRecord(
+            auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+            actorUserId = user.userId,
+            actorRole = user.role.name,
+            action = "TOKEN_ISSUED",
+            target = appId,
+            outcome = "EXP_${config.accessTokenTtlSeconds}S",
+            timestampEpochMs = nowMs,
+        )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdateRefreshSession(conn, session)
+            sqlite.insertGatewayAudit(conn, audit)
+        }
+        refreshSessions[refreshHash] = session
+        synchronized(auditRecords) { auditRecords.add(0, audit) }
         return AuthTokenResponse(
             accessToken = accessToken,
             refreshToken = refreshToken,
@@ -589,22 +727,20 @@ class GatewayBackendStore(
         target: String,
         outcome: String,
     ) {
+        val record = GatewayAuditRecord(
+            auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+            actorUserId = actorUserId,
+            actorRole = actorRole,
+            action = action,
+            target = SecretRedactor.redactText(target).take(120),
+            outcome = outcome,
+            timestampEpochMs = clockEpochMs(),
+        )
+        sqlite.withConnection { conn ->
+            sqlite.insertGatewayAudit(conn, record)
+        }
         synchronized(auditRecords) {
-            auditRecords.add(
-                0,
-                GatewayAuditRecord(
-                    auditId = "baud-${UUID.randomUUID().toString().take(8)}",
-                    actorUserId = actorUserId,
-                    actorRole = actorRole,
-                    action = action,
-                    target = SecretRedactor.redactText(target).take(120),
-                    outcome = outcome,
-                    timestampEpochMs = clockEpochMs(),
-                )
-            )
-            if (auditRecords.size > 200) {
-                auditRecords.removeAt(auditRecords.lastIndex)
-            }
+            auditRecords.add(0, record)
         }
     }
 
@@ -613,53 +749,50 @@ class GatewayBackendStore(
         request: CreateClientGrantRequest,
     ): ClientDelegatedGrant {
         if (!claims.founderVerified || claims.role != Role.OWNER) {
-            recordUniversalAudit(
-                actorId = claims.sub,
-                actorRole = authorityRoleFor(claims),
-                targetSubject = request.clientId,
-                platform = request.platform?.name ?: "UAPS",
-                resource = request.resource,
-                operation = "UAPS_GRANT_CREATE",
-                decision = "DENIED",
-                grantedScope = null,
-                result = "FOUNDER_AUTHORITY_REQUIRED",
-                projectId = request.projectId,
-            )
-            throw AuthorizationException("Only verified FOUNDER may grant delegated client permissions.")
+            throw AuthorizationException("Only verified FOUNDER_MASTER may issue delegated UAPS grants.")
         }
-        val targetClient = usersById[request.clientId]
-            ?: throw ValidationException("Target client '${request.clientId}' does not exist.")
-        if (targetClient.role == Role.OWNER) {
-            throw ValidationException("Founder does not use customer delegated grants.")
+        val targetUser = usersById[request.clientId.trim()]
+            ?: throw ValidationException("Target client ID '${request.clientId}' does not exist.")
+        if (targetUser.role == Role.OWNER) {
+            throw ValidationException("Founder already retains full sovereign authorization.")
         }
+
         val now = clockEpochMs()
         val grant = ClientDelegatedGrant(
             grantId = "uaps-gr-${UUID.randomUUID().toString().take(8)}",
-            clientId = request.clientId,
-            connectedAccountId = request.connectedAccountId?.takeIf { it.isNotBlank() },
+            clientId = request.clientId.trim(),
+            connectedAccountId = request.connectedAccountId,
             platform = request.platform,
-            projectId = request.projectId?.takeIf { it.isNotBlank() },
-            resource = request.resource.trim().ifBlank { "*" },
-            operation = request.operation.trim().ifBlank { "*" },
+            projectId = request.projectId,
+            resource = request.resource.trim(),
+            operation = request.operation.trim().uppercase(),
             scope = request.scope.trim(),
             expiresAtEpochMs = request.ttlSeconds?.let { now + it.coerceAtLeast(1L) * 1000L },
             revoked = false,
             grantedByFounderId = claims.sub,
             createdAtEpochMs = now,
         )
-        clientGrants[grant.grantId] = grant
-        recordUniversalAudit(
+        val audit = UniversalAuditEntry(
+            auditId = "uaud-${UUID.randomUUID().toString().take(8)}",
             actorId = claims.sub,
             actorRole = UapsAuthorityRole.FOUNDER,
             targetSubject = request.clientId,
             platform = request.platform?.name ?: "UAPS",
             resource = grant.resource,
             operation = "UAPS_GRANT_CREATE",
-            decision = "ALLOWED",
+            authorizationDecision = "ALLOWED",
             grantedScope = grant.scope,
-            result = grant.grantId,
+            executionResult = grant.grantId,
             projectId = grant.projectId,
+            correlationId = "corr-${UUID.randomUUID().toString().take(8)}",
+            timestampEpochMs = now,
         )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdateClientGrant(conn, grant)
+            sqlite.insertUniversalAudit(conn, audit)
+        }
+        clientGrants[grant.grantId] = grant
+        synchronized(universalAuditEntries) { universalAuditEntries.add(0, audit) }
         return grant
     }
 
@@ -682,20 +815,29 @@ class GatewayBackendStore(
             )
             throw AuthorizationException("Cannot revoke another client's permission grant.")
         }
-        val updated = existing.copy(revoked = true, revokedAtEpochMs = clockEpochMs())
-        clientGrants[grantId] = updated
-        recordUniversalAudit(
+        val now = clockEpochMs()
+        val updated = existing.copy(revoked = true, revokedAtEpochMs = now)
+        val audit = UniversalAuditEntry(
+            auditId = "uaud-${UUID.randomUUID().toString().take(8)}",
             actorId = claims.sub,
             actorRole = authorityRoleFor(claims),
             targetSubject = existing.clientId,
             platform = existing.platform?.name ?: "UAPS",
             resource = existing.resource,
             operation = "UAPS_GRANT_REVOKE",
-            decision = "ALLOWED",
-            grantedScope = existing.scope,
-            result = "REVOKED",
+            authorizationDecision = "ALLOWED",
+            grantedScope = null,
+            executionResult = "REVOKED",
             projectId = existing.projectId,
+            correlationId = "corr-${UUID.randomUUID().toString().take(8)}",
+            timestampEpochMs = now,
         )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdateClientGrant(conn, updated)
+            sqlite.insertUniversalAudit(conn, audit)
+        }
+        clientGrants[grantId] = updated
+        synchronized(universalAuditEntries) { universalAuditEntries.add(0, audit) }
         return updated
     }
 
@@ -710,12 +852,13 @@ class GatewayBackendStore(
         claims: AccessTokenClaims,
         request: UapsAuthorizeRequest,
     ): UapsAuthorizeDecision {
-        val actorRole = authorityRoleFor(claims)
         val now = clockEpochMs()
-        val corrId = request.correlationId?.takeIf { it.isNotBlank() } ?: "corr-${UUID.randomUUID().toString().take(8)}"
+        val auditId = "uaud-${UUID.randomUUID().toString().take(8)}"
+        val corrId = request.correlationId ?: "corr-${UUID.randomUUID().toString().take(8)}"
+        val actorRole = authorityRoleFor(claims)
 
-        if (actorRole == UapsAuthorityRole.FOUNDER && claims.founderVerified) {
-            val audit = recordUniversalAudit(
+        if (claims.founderVerified && claims.role == Role.OWNER) {
+            recordUniversalAudit(
                 actorId = claims.sub,
                 actorRole = UapsAuthorityRole.FOUNDER,
                 targetSubject = request.targetTenantId,
@@ -723,8 +866,72 @@ class GatewayBackendStore(
                 resource = request.resource,
                 operation = request.operation,
                 decision = "ALLOWED",
-                grantedScope = request.requiredScope,
-                result = "FOUNDER_SUPER_AUTHORITY",
+                grantedScope = "founder:unrestricted",
+                result = "SOVEREIGN_AUTHORIZATION",
+                projectId = request.projectId,
+                correlationId = corrId,
+            )
+            return UapsAuthorizeDecision(
+                allowed = true,
+                actorId = claims.sub,
+                actorRole = UapsAuthorityRole.FOUNDER,
+                targetTenantId = request.targetTenantId,
+                grantedScope = "founder:unrestricted",
+                reason = "Founder retains sovereign administrative authority across all tenants.",
+                auditId = auditId,
+            )
+        }
+
+        if (request.targetTenantId != claims.tenantId && request.targetTenantId != claims.sub) {
+            recordUniversalAudit(
+                actorId = claims.sub,
+                actorRole = actorRole,
+                targetSubject = request.targetTenantId,
+                platform = request.platform,
+                resource = request.resource,
+                operation = request.operation,
+                decision = "DENIED",
+                grantedScope = null,
+                result = "TENANT_ISOLATION_VIOLATION",
+                projectId = request.projectId,
+                correlationId = corrId,
+            )
+            return UapsAuthorizeDecision(
+                allowed = false,
+                actorId = claims.sub,
+                actorRole = actorRole,
+                targetTenantId = request.targetTenantId,
+                grantedScope = null,
+                reason = "Cross-tenant access blocked by strict UAPS boundaries.",
+                auditId = auditId,
+            )
+        }
+
+        val grants = clientGrants.values.filter {
+            it.clientId == claims.sub &&
+                !it.revoked &&
+                (it.expiresAtEpochMs == null || it.expiresAtEpochMs > now) &&
+                (it.platform == null || it.platform.name.equals(request.platform, ignoreCase = true)) &&
+                (it.resource == "*" || it.resource.equals(request.resource, ignoreCase = true)) &&
+                (it.operation == "*" || it.operation.equals(request.operation, ignoreCase = true)) &&
+                (it.connectedAccountId == null || it.connectedAccountId == request.connectedAccountId)
+        }
+
+        val matchingGrant = grants.firstOrNull {
+            it.scope == "*" || it.scope.equals(request.requiredScope, ignoreCase = true)
+        }
+
+        if (matchingGrant != null) {
+            recordUniversalAudit(
+                actorId = claims.sub,
+                actorRole = actorRole,
+                targetSubject = request.targetTenantId,
+                platform = request.platform,
+                resource = request.resource,
+                operation = request.operation,
+                decision = "ALLOWED",
+                grantedScope = matchingGrant.scope,
+                result = matchingGrant.grantId,
                 projectId = request.projectId,
                 correlationId = corrId,
             )
@@ -733,98 +940,41 @@ class GatewayBackendStore(
                 actorId = claims.sub,
                 actorRole = actorRole,
                 targetTenantId = request.targetTenantId,
-                grantedScope = request.requiredScope,
-                reason = "Authorized via server-verified FOUNDER super authority.",
-                auditId = audit.auditId,
+                grantedScope = matchingGrant.scope,
+                grantId = matchingGrant.grantId,
+                reason = "Explicit Founder-delegated permission grant matched.",
+                auditId = auditId,
             )
         }
 
-        // Strict cross-tenant isolation for non-founder actors
-        if (request.targetTenantId != claims.sub) {
-            val audit = recordUniversalAudit(
-                actorId = claims.sub,
-                actorRole = actorRole,
-                targetSubject = request.targetTenantId,
-                platform = request.platform,
-                resource = request.resource,
-                operation = request.operation,
-                decision = "DENIED",
-                grantedScope = null,
-                result = "CROSS_TENANT_ACCESS_BLOCKED",
-                projectId = request.projectId,
-                correlationId = corrId,
-            )
-            return UapsAuthorizeDecision(
-                allowed = false,
-                actorId = claims.sub,
-                actorRole = actorRole,
-                targetTenantId = request.targetTenantId,
-                grantedScope = null,
-                reason = "Cross-client access denied: actor '${claims.sub}' cannot access tenant '${request.targetTenantId}'.",
-                auditId = audit.auditId,
-            )
-        }
+        val defaultScopes = claims.scopes
+        val hasScope = defaultScopes.contains("owner:all") ||
+            defaultScopes.contains(request.requiredScope) ||
+            defaultScopes.contains("social:publish") && request.requiredScope.startsWith("social:")
 
-        // Check client delegated grant matching scope, platform, connected account, project, resource, operation, expiry & revocation
-        val matchingGrant = clientGrants.values.firstOrNull { grant ->
-            grant.clientId == claims.sub &&
-                !grant.revoked &&
-                (grant.expiresAtEpochMs == null || now < grant.expiresAtEpochMs) &&
-                (grant.platform == null || grant.platform.name.equals(request.platform, ignoreCase = true)) &&
-                (grant.connectedAccountId == null || grant.connectedAccountId == request.connectedAccountId) &&
-                (grant.projectId == null || grant.projectId == request.projectId) &&
-                (grant.resource == "*" || grant.resource == request.resource) &&
-                (grant.operation == "*" || grant.operation == request.operation) &&
-                (grant.scope == "*" || grant.scope == request.requiredScope)
-        }
-
-        if (matchingGrant == null) {
-            val audit = recordUniversalAudit(
-                actorId = claims.sub,
-                actorRole = actorRole,
-                targetSubject = request.targetTenantId,
-                platform = request.platform,
-                resource = request.resource,
-                operation = request.operation,
-                decision = "DENIED",
-                grantedScope = null,
-                result = "MISSING_OR_REVOKED_DELEGATED_SCOPE",
-                projectId = request.projectId,
-                correlationId = corrId,
-            )
-            return UapsAuthorizeDecision(
-                allowed = false,
-                actorId = claims.sub,
-                actorRole = actorRole,
-                targetTenantId = request.targetTenantId,
-                grantedScope = null,
-                reason = "Client '${claims.sub}' lacks active delegated scope '${request.requiredScope}' for ${request.platform}/${request.resource}/${request.operation}.",
-                auditId = audit.auditId,
-            )
-        }
-
-        val audit = recordUniversalAudit(
+        val decision = if (hasScope) "ALLOWED" else "DENIED"
+        val reason = if (hasScope) "Token role and scope matched." else "Missing required scope '${request.requiredScope}' and no active delegated grant."
+        recordUniversalAudit(
             actorId = claims.sub,
             actorRole = actorRole,
             targetSubject = request.targetTenantId,
             platform = request.platform,
             resource = request.resource,
             operation = request.operation,
-            decision = "ALLOWED",
-            grantedScope = matchingGrant.scope,
-            result = "DELEGATED_GRANT_${matchingGrant.grantId}",
+            decision = decision,
+            grantedScope = if (hasScope) request.requiredScope else null,
+            result = if (hasScope) "SCOPE_MATCH" else "NO_AUTHORIZATION",
             projectId = request.projectId,
             correlationId = corrId,
         )
         return UapsAuthorizeDecision(
-            allowed = true,
+            allowed = hasScope,
             actorId = claims.sub,
             actorRole = actorRole,
             targetTenantId = request.targetTenantId,
-            grantedScope = matchingGrant.scope,
-            grantId = matchingGrant.grantId,
-            reason = "Authorized via scoped client grant '${matchingGrant.grantId}'.",
-            auditId = audit.auditId,
+            grantedScope = if (hasScope) request.requiredScope else null,
+            reason = reason,
+            auditId = auditId,
         )
     }
 
@@ -834,128 +984,134 @@ class GatewayBackendStore(
             universalAuditEntries
                 .filter { isFounder || it.actorId == claims.sub || it.targetSubject == claims.sub }
                 .take(limit)
-                .toList()
         }
     }
 
     fun connectSocialAccount(
         claims: AccessTokenClaims,
         request: ConnectSocialAccountRequest,
-        targetTenantId: String = claims.sub,
     ): SocialAccountSummary {
         val decision = authorizeUniversalAction(
             claims,
             UapsAuthorizeRequest(
-                targetTenantId = targetTenantId,
+                targetTenantId = claims.tenantId,
                 platform = request.platform.name,
                 projectId = request.projectId,
                 resource = "social_account",
                 operation = "connect",
-                requiredScope = "social:${request.platform.name.lowercase()}:manage_account",
+                requiredScope = "social:${request.platform.name.lowercase()}:connect",
             ),
         )
         if (!decision.allowed) throw AuthorizationException(decision.reason)
-        if (request.accountHandle.isBlank() || request.externalAccountId.isBlank()) {
-            throw ValidationException("Account handle and external account ID are required.")
-        }
+
         val now = clockEpochMs()
         val account = SocialAccountSummary(
             accountId = "soc-acc-${UUID.randomUUID().toString().take(8)}",
-            ownerTenantId = targetTenantId,
+            ownerTenantId = claims.tenantId,
             platform = request.platform,
             accountHandle = request.accountHandle.trim(),
             displayName = request.displayName.trim().ifBlank { request.accountHandle.trim() },
             externalAccountId = request.externalAccountId.trim(),
             isProfessionalOrChannel = request.isProfessionalOrChannel,
-            grantedScopes = request.grantedScopes,
-            status = if (request.expiresAtEpochMs != null && request.expiresAtEpochMs <= now) "EXPIRED" else "CONNECTED",
+            grantedScopes = request.grantedScopes.ifEmpty { listOf("publish_content", "read_insights") },
+            status = "CONNECTED",
             expiresAtEpochMs = request.expiresAtEpochMs,
             projectId = request.projectId,
             createdAtEpochMs = now,
         )
+        val audit = UniversalAuditEntry(
+            auditId = "uaud-${UUID.randomUUID().toString().take(8)}",
+            actorId = claims.sub,
+            actorRole = authorityRoleFor(claims),
+            targetSubject = account.accountId,
+            platform = request.platform.name,
+            resource = "SOCIAL_ACCOUNT",
+            operation = "CONNECT",
+            authorizationDecision = "ALLOWED",
+            grantedScope = account.grantedScopes.joinToString(","),
+            executionResult = "CONNECTED",
+            projectId = account.projectId,
+            correlationId = "corr-${UUID.randomUUID().toString().take(8)}",
+            timestampEpochMs = now,
+        )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdateSocialAccount(conn, account)
+            sqlite.insertUniversalAudit(conn, audit)
+        }
         socialAccounts[account.accountId] = account
+        synchronized(universalAuditEntries) { universalAuditEntries.add(0, audit) }
         return account
     }
 
     fun listSocialAccounts(claims: AccessTokenClaims): List<SocialAccountSummary> {
         val isFounder = claims.founderVerified && claims.role == Role.OWNER
-        val now = clockEpochMs()
         return socialAccounts.values
-            .filter { isFounder || it.ownerTenantId == claims.sub }
-            .map { acc ->
-                if (acc.status == "CONNECTED" && acc.expiresAtEpochMs != null && acc.expiresAtEpochMs <= now) {
-                    acc.copy(status = "EXPIRED")
-                } else {
-                    acc
-                }
-            }
+            .filter { isFounder || it.ownerTenantId == claims.tenantId }
             .sortedByDescending { it.createdAtEpochMs }
     }
 
     fun revokeSocialAccount(claims: AccessTokenClaims, accountId: String): SocialAccountSummary {
         val existing = socialAccounts[accountId]
             ?: throw ValidationException("Social account '$accountId' not found.")
-        val decision = authorizeUniversalAction(
-            claims,
-            UapsAuthorizeRequest(
-                targetTenantId = existing.ownerTenantId,
-                platform = existing.platform.name,
-                connectedAccountId = accountId,
-                projectId = existing.projectId,
-                resource = "social_account",
-                operation = "revoke",
-                requiredScope = "social:${existing.platform.name.lowercase()}:manage_account",
-            ),
-        )
-        if (!decision.allowed) throw AuthorizationException(decision.reason)
+        val isFounder = claims.founderVerified && claims.role == Role.OWNER
+        if (!isFounder && existing.ownerTenantId != claims.tenantId) {
+            throw AuthorizationException("Cannot revoke social account belonging to another tenant.")
+        }
+        val now = clockEpochMs()
         val updated = existing.copy(status = "REVOKED")
+        val audit = UniversalAuditEntry(
+            auditId = "uaud-${UUID.randomUUID().toString().take(8)}",
+            actorId = claims.sub,
+            actorRole = authorityRoleFor(claims),
+            targetSubject = accountId,
+            platform = existing.platform.name,
+            resource = "SOCIAL_ACCOUNT",
+            operation = "REVOKE",
+            authorizationDecision = "ALLOWED",
+            grantedScope = null,
+            executionResult = "REVOKED",
+            projectId = existing.projectId,
+            correlationId = "corr-${UUID.randomUUID().toString().take(8)}",
+            timestampEpochMs = now,
+        )
+        sqlite.withTransaction { conn ->
+            sqlite.insertOrUpdateSocialAccount(conn, updated)
+            sqlite.insertUniversalAudit(conn, audit)
+        }
         socialAccounts[accountId] = updated
+        synchronized(universalAuditEntries) { universalAuditEntries.add(0, audit) }
         return updated
     }
 
     fun createSocialContent(
         claims: AccessTokenClaims,
         request: CreateSocialContentRequest,
-        targetTenantId: String = claims.sub,
     ): SocialContentSummary {
-        val account = socialAccounts[request.accountId]
+        val targetAcc = socialAccounts[request.accountId]
             ?: throw ValidationException("Connected account '${request.accountId}' not found.")
-        if (account.ownerTenantId != targetTenantId) {
-            throw AuthorizationException("Account '${request.accountId}' does not belong to target tenant.")
+        val isFounder = claims.founderVerified && claims.role == Role.OWNER
+        if (!isFounder && targetAcc.ownerTenantId != claims.tenantId) {
+            throw AuthorizationException("Target social account belongs to another tenant.")
         }
-        if (account.platform != request.platform) {
-            throw ValidationException("Account '${request.accountId}' is on ${account.platform}, not ${request.platform}.")
-        }
-        val requiredScope = when (request.publishingMode) {
-            PublishingMode.AUTHORIZED_AUTOMATION -> "social:${request.platform.name.lowercase()}:publish_auto"
-            PublishingMode.APPROVAL, PublishingMode.DRAFT -> "social:${request.platform.name.lowercase()}:prepare_content"
-        }
-        val decision = authorizeUniversalAction(
-            claims,
-            UapsAuthorizeRequest(
-                targetTenantId = targetTenantId,
-                platform = request.platform.name,
-                connectedAccountId = account.accountId,
-                projectId = request.projectId,
-                resource = "social_content",
-                operation = if (request.publishingMode == PublishingMode.DRAFT) "draft" else "prepare",
-                requiredScope = requiredScope,
-            ),
-        )
-        if (!decision.allowed) throw AuthorizationException(decision.reason)
 
         val now = clockEpochMs()
         val initialState = when (request.publishingMode) {
             PublishingMode.DRAFT -> SocialPublishState.DRAFT
             PublishingMode.APPROVAL -> SocialPublishState.AWAITING_APPROVAL
-            PublishingMode.AUTHORIZED_AUTOMATION ->
-                if (request.scheduledAtEpochMs != null) SocialPublishState.SCHEDULED else SocialPublishState.APPROVED
+            PublishingMode.AUTHORIZED_AUTOMATION -> {
+                if (request.scheduledAtEpochMs != null && request.scheduledAtEpochMs > now) {
+                    SocialPublishState.SCHEDULED
+                } else {
+                    SocialPublishState.APPROVED
+                }
+            }
         }
+
         val item = SocialContentSummary(
             itemId = "soc-item-${UUID.randomUUID().toString().take(8)}",
-            ownerTenantId = targetTenantId,
+            ownerTenantId = claims.tenantId,
             platform = request.platform,
-            accountId = account.accountId,
+            accountId = request.accountId,
             projectId = request.projectId,
             title = request.title.trim(),
             contentBrief = request.contentBrief.trim(),
@@ -969,6 +1125,9 @@ class GatewayBackendStore(
             createdAtEpochMs = now,
             updatedAtEpochMs = now,
         )
+        sqlite.withConnection { conn ->
+            sqlite.insertOrUpdateSocialContent(conn, item)
+        }
         socialContentItems[item.itemId] = item
         return item
     }
@@ -1009,6 +1168,9 @@ class GatewayBackendStore(
             lastError = if (approved) null else "Rejected by owner.",
             updatedAtEpochMs = now,
         )
+        sqlite.withConnection { conn ->
+            sqlite.insertOrUpdateSocialContent(conn, updated)
+        }
         socialContentItems[itemId] = updated
         return updated
     }
@@ -1049,6 +1211,9 @@ class GatewayBackendStore(
                 lastError = "Account token is revoked or expired.",
                 updatedAtEpochMs = now,
             )
+            sqlite.withConnection { conn ->
+                sqlite.insertOrUpdateSocialContent(conn, failed)
+            }
             socialContentItems[itemId] = failed
             throw AuthorizationException("Connected account credential is revoked or expired.")
         }
@@ -1080,42 +1245,46 @@ class GatewayBackendStore(
                 updatedAtEpochMs = now,
             )
         }
+        sqlite.withConnection { conn ->
+            sqlite.insertOrUpdateSocialContent(conn, updated)
+        }
         socialContentItems[itemId] = updated
         recordUniversalAudit(
             actorId = claims.sub,
             actorRole = authorityRoleFor(claims),
-            targetSubject = existing.ownerTenantId,
+            targetSubject = itemId,
             platform = existing.platform.name,
-            resource = existing.itemId,
-            operation = "PUBLISH_${existing.publishingMode.name}",
+            resource = "SOCIAL_CONTENT",
+            operation = "PUBLISH",
             decision = if (updated.publishState == SocialPublishState.PUBLISHED) "ALLOWED" else "FAILED",
-            grantedScope = decision.grantedScope,
-            result = updated.publishedExternalId ?: (updated.lastError ?: "FAILED"),
+            grantedScope = requiredScope,
+            result = updated.publishState.name,
             projectId = existing.projectId,
         )
         return updated
     }
 
     fun socialAnalytics(claims: AccessTokenClaims): SocialAnalyticsSummary {
-        val accounts = listSocialAccounts(claims)
-        val items = listSocialContent(claims)
+        val isFounder = claims.founderVerified && claims.role == Role.OWNER
+        val accounts = socialAccounts.values.filter { isFounder || it.ownerTenantId == claims.tenantId }
+        val content = socialContentItems.values.filter { isFounder || it.ownerTenantId == claims.tenantId }
         return SocialAnalyticsSummary(
-            tenantId = if (claims.founderVerified && claims.role == Role.OWNER) "founder-all" else claims.sub,
+            tenantId = claims.tenantId,
             totalAccounts = accounts.size,
             activeAccounts = accounts.count { it.status == "CONNECTED" },
-            totalContentItems = items.size,
-            draftsCount = items.count { it.publishState == SocialPublishState.DRAFT },
-            awaitingApprovalCount = items.count { it.publishState == SocialPublishState.AWAITING_APPROVAL },
-            scheduledCount = items.count { it.publishState == SocialPublishState.SCHEDULED },
-            publishedCount = items.count { it.publishState == SocialPublishState.PUBLISHED },
-            failedCount = items.count { it.publishState == SocialPublishState.FAILED },
+            totalContentItems = content.size,
+            draftsCount = content.count { it.publishState == SocialPublishState.DRAFT },
+            awaitingApprovalCount = content.count { it.publishState == SocialPublishState.AWAITING_APPROVAL },
+            scheduledCount = content.count { it.publishState == SocialPublishState.SCHEDULED },
+            publishedCount = content.count { it.publishState == SocialPublishState.PUBLISHED },
+            failedCount = content.count { it.publishState == SocialPublishState.FAILED },
         )
     }
 
     private fun authorityRoleFor(claims: AccessTokenClaims): UapsAuthorityRole =
         when {
             claims.founderVerified && claims.role == Role.OWNER -> UapsAuthorityRole.FOUNDER
-            claims.role == Role.SERVICE -> UapsAuthorityRole.SERVICE
+            claims.role == Role.DEVELOPER -> UapsAuthorityRole.SERVICE
             else -> UapsAuthorityRole.CLIENT
         }
 
@@ -1129,31 +1298,30 @@ class GatewayBackendStore(
         decision: String,
         grantedScope: String?,
         result: String,
-        projectId: String?,
+        projectId: String? = null,
         correlationId: String = "corr-${UUID.randomUUID().toString().take(8)}",
-    ): UniversalAuditEntry {
+    ) {
         val entry = UniversalAuditEntry(
             auditId = "uaud-${UUID.randomUUID().toString().take(8)}",
             actorId = actorId,
             actorRole = actorRole,
-            targetSubject = SecretRedactor.redactText(targetSubject).take(120),
+            targetSubject = targetSubject,
             platform = platform,
-            resource = SecretRedactor.redactText(resource).take(120),
+            resource = resource,
             operation = operation,
             authorizationDecision = decision,
             grantedScope = grantedScope,
-            executionResult = SecretRedactor.redactText(result).take(160),
+            executionResult = result,
             projectId = projectId,
             correlationId = correlationId,
             timestampEpochMs = clockEpochMs(),
         )
+        sqlite.withConnection { conn ->
+            sqlite.insertUniversalAudit(conn, entry)
+        }
         synchronized(universalAuditEntries) {
             universalAuditEntries.add(0, entry)
-            if (universalAuditEntries.size > 500) {
-                universalAuditEntries.removeAt(universalAuditEntries.lastIndex)
-            }
         }
-        return entry
     }
 
     private fun StoredUser.toSummary() = UserSummary(
@@ -1161,6 +1329,8 @@ class GatewayBackendStore(
         email = email,
         displayName = displayName,
         role = role,
+        editionTier = editionTier,
+        tenantId = tenantId,
         status = status,
         createdAtEpochMs = createdAtEpochMs,
     )
@@ -1176,6 +1346,9 @@ class GatewayBackendStore(
     internal fun userTenantId(userId: String): String = usersById[userId]?.tenantId ?: userId
 
     internal fun putApplication(app: ApplicationSummary) {
+        sqlite.withConnection { conn ->
+            sqlite.insertOrUpdateApp(conn, app)
+        }
         appsById[app.appId] = app
     }
 

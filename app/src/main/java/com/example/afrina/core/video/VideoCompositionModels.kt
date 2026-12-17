@@ -164,6 +164,62 @@ data class VideoOutputMetadata(
     val verifiedAtEpochMs: Long,
 )
 
+data class VideoQualityChecks(
+    val fileExists: Boolean = false,
+    val validExtension: Boolean = false,
+    val nonZeroSize: Boolean = false,
+    val validMp4Header: Boolean = false,
+    val videoStreamPresent: Boolean = false,
+    val audioStreamPresent: Boolean = false,
+    val dimensionsMatch: Boolean = false,
+    val durationValid: Boolean = false,
+    val samplePayloadPresent: Boolean = false,
+    val frameDecodable: Boolean = false,
+)
+
+data class VideoQualityReport(
+    val reportId: String,
+    val filePath: String,
+    val fileSizeBytes: Long,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val videoMimeType: String,
+    val audioMimeType: String?,
+    val checks: VideoQualityChecks,
+    val status: String,
+    val failureReason: String? = null,
+    val verifiedAtEpochMs: Long,
+) {
+    fun toJson(): String = buildString {
+        append("{\n")
+        append("  \"reportId\": \"").append(reportId).append("\",\n")
+        append("  \"filePath\": \"").append(filePath.replace("\\", "\\\\")).append("\",\n")
+        append("  \"fileSizeBytes\": ").append(fileSizeBytes).append(",\n")
+        append("  \"durationMs\": ").append(durationMs).append(",\n")
+        append("  \"width\": ").append(width).append(",\n")
+        append("  \"height\": ").append(height).append(",\n")
+        append("  \"videoMimeType\": \"").append(videoMimeType).append("\",\n")
+        append("  \"audioMimeType\": ").append(if (audioMimeType != null) "\"$audioMimeType\"" else "null").append(",\n")
+        append("  \"checks\": {\n")
+        append("    \"fileExists\": ").append(checks.fileExists).append(",\n")
+        append("    \"validExtension\": ").append(checks.validExtension).append(",\n")
+        append("    \"nonZeroSize\": ").append(checks.nonZeroSize).append(",\n")
+        append("    \"validMp4Header\": ").append(checks.validMp4Header).append(",\n")
+        append("    \"videoStreamPresent\": ").append(checks.videoStreamPresent).append(",\n")
+        append("    \"audioStreamPresent\": ").append(checks.audioStreamPresent).append(",\n")
+        append("    \"dimensionsMatch\": ").append(checks.dimensionsMatch).append(",\n")
+        append("    \"durationValid\": ").append(checks.durationValid).append(",\n")
+        append("    \"samplePayloadPresent\": ").append(checks.samplePayloadPresent).append(",\n")
+        append("    \"frameDecodable\": ").append(checks.frameDecodable).append("\n")
+        append("  },\n")
+        append("  \"status\": \"").append(status).append("\",\n")
+        append("  \"failureReason\": ").append(if (failureReason != null) "\"${failureReason.replace("\"", "\\\"")}\"" else "null").append(",\n")
+        append("  \"verifiedAtEpochMs\": ").append(verifiedAtEpochMs).append("\n")
+        append("}")
+    }
+}
+
 data class VideoCompositionJob(
     val jobId: String,
     val title: String,
