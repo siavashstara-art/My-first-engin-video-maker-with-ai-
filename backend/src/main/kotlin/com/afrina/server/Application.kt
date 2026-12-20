@@ -25,13 +25,21 @@ import com.afrina.server.models.LoginRequest
 import com.afrina.server.models.LogoutRequest
 import com.afrina.server.models.RefreshTokenRequest
 import com.afrina.server.models.RegisterRequest
+import com.afrina.server.models.Role
 import com.afrina.server.models.ServerErrorCode
 import com.afrina.server.models.SubmitAsyncJobRequest
 import com.afrina.server.platform.DeveloperPlatformService
 import com.afrina.server.platform.JobAndAiExecutionService
+import com.afrina.server.providers.UnifiedMultiProviderEcosystem
+import com.afrina.server.providers.UnifiedProviderRequest
 import com.afrina.server.security.MultiDimensionRateLimiter
 import com.afrina.server.store.GatewayBackendStore
 import com.afrina.server.store.GatewayEvaluationRequest
+import com.afrina.server.telegram.OkHttpTelegramBotTransport
+import com.afrina.server.telegram.RegisterTelegramWebhookRequest
+import com.afrina.server.telegram.TelegramConfig
+import com.afrina.server.telegram.TelegramUpdate
+import com.afrina.server.telegram.TelegramWebhookService
 import com.afrina.server.uaps.ConnectSocialAccountRequest
 import com.afrina.server.uaps.CreateClientGrantRequest
 import com.afrina.server.uaps.CreateSocialContentRequest
@@ -99,8 +107,16 @@ fun Application.afrinaModule(
         endpointLimitPerMinute = config.endpointRateLimitPerMinute,
     ),
     platformService: DeveloperPlatformService = DeveloperPlatformService(config, store, rateLimiter),
-    jobAndAiService: JobAndAiExecutionService = JobAndAiExecutionService(config, store, platformService),
+    providerEcosystem: UnifiedMultiProviderEcosystem = UnifiedMultiProviderEcosystem(),
+    jobAndAiService: JobAndAiExecutionService = JobAndAiExecutionService(config, store, platformService, providerEcosystem = providerEcosystem),
     factoryService: AiFactoryService = AiFactoryService(store, platformService),
+    telegramConfig: TelegramConfig = TelegramConfig(),
+    telegramService: TelegramWebhookService = TelegramWebhookService(
+        config = telegramConfig,
+        transport = OkHttpTelegramBotTransport(telegramConfig),
+        jobAndAiService = jobAndAiService,
+        rateLimiter = rateLimiter,
+    ),
 ) {
     install(ContentNegotiation) {
         json(
@@ -145,6 +161,7 @@ fun Application.afrinaModule(
             )
         }
         exception<Throwable> { call, cause ->
+            cause.printStackTrace()
             val requestId = UUID.randomUUID().toString().take(8)
             call.respond(
                 HttpStatusCode.InternalServerError,
@@ -464,6 +481,65 @@ fun Application.afrinaModule(
             call.respond(ApiEnvelope(requestId = reqId, data = platformService.revokeCredential(caller, appId, credId)))
         }
 
+        get("/v1/apps/integration-catalog") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val app = store.getApplication(caller.appId)
+            val capabilities = app?.allowedCapabilities ?: com.afrina.server.models.CapabilityType.entries
+            val endpoints = listOf(
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "POST",
+                    path = "/v1/ai/chat",
+                    capability = "TEXT_REASONING",
+                    description = "پرسش‌وپاسخ و تحلیل متنی نفس",
+                ),
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "POST",
+                    path = "/v1/ai/image",
+                    capability = "IMAGE_GENERATION",
+                    description = "ساخت تصویر یا پردازش تصویری (شامل transformationMode: STANDARD, FACE_AGING, POSTER)",
+                ),
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "POST",
+                    path = "/v1/ai/content",
+                    capability = "CONTENT_GENERATION",
+                    description = "تولید سناریو و محتوای چندپلتفرمه (اینستاگرام/یوتیوب/تلگرام)",
+                ),
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "POST",
+                    path = "/v1/ai/audio",
+                    capability = "AUDIO_TTS_STT",
+                    description = "تبدیل متن/گفتار و خدمات صوتی",
+                ),
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "POST",
+                    path = "/v1/providers/execute",
+                    capability = "UNIFIED_ECOSYSTEM",
+                    description = "اجرا روی شبکه ارائه‌دهندگان رایگان/سرور شخصی (مثل ComfyUI با GPU اختصاصی)",
+                ),
+                com.afrina.server.models.ExternalApiEndpointSpec(
+                    method = "GET",
+                    path = "/v1/jobs/{jobId}",
+                    capability = "JOB_STATUS",
+                    description = "پیگیری وضعیت کار و دریافت لینک دانلود امن خروجی",
+                ),
+            )
+            val catalog = com.afrina.server.models.ExternalIntegrationCatalogResponse(
+                appId = caller.appId,
+                tenantId = caller.tenantId,
+                editionTier = caller.editionTier,
+                authHeaders = listOf("X-Afrina-Api-Key: <credentialId>.<clientSecret>", "Authorization: Bearer <jwt>"),
+                allowedCapabilities = capabilities,
+                endpoints = endpoints,
+                exampleCurl = """curl -X POST <BASE_URL>/v1/ai/image -H "Content-Type: application/json" -H "X-Afrina-Api-Key: <YOUR_API_KEY>" -d '{"prompt":"portrait age progression","transformationMode":"FACE_AGING","aspectRatio":"1:1"}'""",
+            )
+            call.respond(ApiEnvelope(requestId = reqId, data = catalog))
+        }
+
         // --- SPENDING APPROVALS ($0 AUTO-LIMIT) & USAGE METERING ---
         post("/v1/billing/approvals") {
             val reqId = UUID.randomUUID().toString().take(8)
@@ -752,6 +828,131 @@ fun Application.afrinaModule(
             val revisionId = call.parameters["revisionId"].orEmpty()
             val body = runCatching { call.receive<FounderRollbackPayload>() }.getOrDefault(FounderRollbackPayload())
             call.respond(ApiEnvelope(requestId = reqId, data = factoryService.rollbackFounderCoreChange(caller, revisionId, body.founderConfirmed)))
+        }
+
+        // --- TELEGRAM BOT WEBHOOK & OWNER GATEWAY (DIRECT BOT API, NO PAID MIDDLEWARE) ---
+        post("/v1/webhooks/telegram") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            rateLimiter.checkIp(call.request.origin.remoteAddress)
+            val secretHeader = call.request.headers["X-Telegram-Bot-Api-Secret-Token"]
+            val update = call.receive<TelegramUpdate>()
+            val ack = telegramService.handleWebhookUpdate(secretHeader, update)
+            call.respond(HttpStatusCode.OK, ApiEnvelope(requestId = reqId, data = ack))
+        }
+
+        post("/v1/telegram/webhook/register") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            if (caller.role != Role.OWNER || !caller.founderVerified) {
+                throw com.afrina.server.errors.AuthorizationException("Owner permission required to register Telegram webhook.")
+            }
+            val body = call.receive<RegisterTelegramWebhookRequest>()
+            val result = telegramService.registerWebhook(body)
+            result.fold(
+                onSuccess = {
+                    call.respond(ApiEnvelope(requestId = reqId, data = mapOf("registered" to true)))
+                },
+                onFailure = { err ->
+                    throw com.afrina.server.errors.ValidationException(err.message ?: "Telegram webhook registration failed.")
+                },
+            )
+        }
+
+        get("/v1/telegram/status") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            if (caller.role != Role.OWNER || !caller.founderVerified) {
+                throw com.afrina.server.errors.AuthorizationException("Owner permission required to inspect Telegram gateway status.")
+            }
+            call.respond(ApiEnvelope(requestId = reqId, data = telegramService.statusSnapshot()))
+        }
+
+        get("/v1/telegram/orders") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            if (caller.role != Role.OWNER || !caller.founderVerified) {
+                throw com.afrina.server.errors.AuthorizationException("Owner permission required to inspect Telegram video orders.")
+            }
+            call.respond(ApiEnvelope(requestId = reqId, data = telegramService.listCustomerOrders()))
+        }
+
+        post("/v1/telegram/orders/{orderId}/approve") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            if (caller.role != Role.OWNER || !caller.founderVerified) {
+                throw com.afrina.server.errors.AuthorizationException("Owner permission required to approve Telegram video orders.")
+            }
+            val orderId = call.parameters["orderId"].orEmpty()
+            val updated = telegramService.approveCustomerOrder(orderId)
+            call.respond(ApiEnvelope(requestId = reqId, data = updated))
+        }
+
+        // --- UNIFIED FREE-FIRST MULTI-PROVIDER ECOSYSTEM ---
+        get("/v1/providers") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = providerEcosystem.listProviderMetadata()))
+        }
+
+        get("/v1/providers/models") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val discovered = providerEcosystem.discoverAllModels().mapValues { (_, res) ->
+                res.getOrElse { emptyList() }
+            }
+            call.respond(ApiEnvelope(requestId = reqId, data = discovered))
+        }
+
+        get("/v1/providers/metrics") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            call.respond(ApiEnvelope(requestId = reqId, data = providerEcosystem.usageMetrics()))
+        }
+
+        post("/v1/providers/execute") {
+            val reqId = UUID.randomUUID().toString().take(8)
+            val caller = platformService.authenticateCaller(
+                call.request.headers[HttpHeaders.Authorization],
+                call.request.headers["X-Afrina-Api-Key"],
+            )
+            rateLimiter.checkUser(caller.userId)
+            val body = call.receive<UnifiedProviderRequest>()
+            // Only a verified owner may authorize paid fallback explicitly
+            val safeReq = if (body.explicitOwnerPaidApproval && (caller.role != Role.OWNER || !caller.founderVerified)) {
+                body.copy(explicitOwnerPaidApproval = false, allowPaidFallback = false)
+            } else {
+                body
+            }
+            val result = providerEcosystem.routeAndExecute(safeReq)
+            call.respond(ApiEnvelope(requestId = reqId, data = result))
         }
     }
 }

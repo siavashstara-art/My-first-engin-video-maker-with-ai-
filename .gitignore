@@ -14,5 +14,34 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Environment & Secrets (NEVER commit real credentials)
 .env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Android Signing Keystores & Certificates (NEVER commit release keys)
 debug.keystore
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+my-upload-key.jks
+keystore.properties
+signing.properties
+
+# Generated CI / local runtime secrets & databases
+app/src/main/res/values/ci_secrets.xml
+data/
+*.db
+*.db-wal
+*.db-shm
+build-reports/
+SHA256SUMS.txt
+.private-backup/
+

@@ -94,6 +94,7 @@ fun SocialAndFactoryScreen(
     onCreateEnterpriseClientProject: (String, String, com.example.afrina.core.factory.ClientProjectType, String) -> Unit = { _, _, _, _ -> },
     onRunNafasSpecialistQuery: (com.example.afrina.core.nafas.NafasSpecialistDomain, String, com.example.afrina.core.persona.AfrinaEditionTier) -> Unit = { _, _, _ -> },
     onCreateSalesReel60s: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onTranslateAndDubEnglish: (String, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -265,6 +266,7 @@ fun SocialAndFactoryScreen(
                     onSelectProductionMode = onSelectProductionMode,
                     onSearchMedia = onSearchMedia,
                     onExportMp4 = onExportJobMp4,
+                    onTranslateAndDubEnglish = onTranslateAndDubEnglish,
                 )
 
                 2 -> SocialHubTab(
@@ -701,6 +703,7 @@ private fun ReelsAndStoryStudioTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContentFactoryTab(
     uiState: SocialAndFactoryUiState,
@@ -709,7 +712,11 @@ private fun ContentFactoryTab(
     onSelectProductionMode: (ProductionMode) -> Unit,
     onSearchMedia: (com.example.afrina.core.factory.AssetSourceKind, String) -> Unit,
     onExportMp4: (String) -> Unit,
+    onTranslateAndDubEnglish: (String, String?) -> Unit,
 ) {
+    var englishTranscriptInput by remember { mutableStateOf("") }
+    var selectedRemixAssetId by remember { mutableStateOf<String?>(null) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -718,18 +725,20 @@ private fun ContentFactoryTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("حالت‌های تولید و جستجوی رسانه (Wikimedia, Internet Archive, Pixabay):", style = MaterialTheme.typography.titleMedium)
+            Text("حالت‌های تولید و جستجوی رسانه بدون کپی‌رایت (YouTube CC, Wikimedia, Archive, Pixabay):", style = MaterialTheme.typography.titleMedium)
         }
 
         item {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ProductionMode.entries.forEach { mode ->
                     val selected = uiState.productionMode == mode
                     OutlinedButton(
                         onClick = { onSelectProductionMode(mode) },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         if (selected) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -743,32 +752,110 @@ private fun ContentFactoryTab(
 
         item {
             AfrinaSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text("جستجوی منابع تصویری و ویدیویی با مجوز پاکسازی حقوقی:", style = MaterialTheme.typography.titleSmall)
+                Text("جستجوی منابع دارای مجوز CC / بدون کپی‌رایت:", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "ویدیوهای Creative Commons یوتیوب یا منابع ویکی‌مدیا/آرشیو را با بررسی خودکار لایسنس جستجو کنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = mediaSearchQuery,
                     onValueChange = onQueryChanged,
-                    label = { Text("عبارت جستجو (مثلاً Nature, Technology)...") },
+                    label = { Text("عبارت جستجو (مثلاً AI technology, Nature documentary)...") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
+                        onClick = { onSearchMedia(com.example.afrina.core.factory.AssetSourceKind.YOUTUBE_AUDIO_LIBRARY, mediaSearchQuery) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("search_youtube_cc_button"),
+                    ) {
+                        Text("یوتیوب CC")
+                    }
+                    Button(
                         onClick = { onSearchMedia(com.example.afrina.core.factory.AssetSourceKind.WIKIMEDIA_COMMONS, mediaSearchQuery) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("ویکی‌مدیا")
                     }
-                    Button(
+                    OutlinedButton(
+                        onClick = { onSearchMedia(com.example.afrina.core.factory.AssetSourceKind.INTERNET_ARCHIVE, mediaSearchQuery) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("آرشیو آزاد")
+                    }
+                    OutlinedButton(
                         onClick = { onSearchMedia(com.example.afrina.core.factory.AssetSourceKind.PIXABAY, mediaSearchQuery) },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text("پیکسابای")
                     }
+                }
+            }
+        }
+
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("youtube_cc_remix_dub_card"),
+                highlightColor = AfrinaPalette.SageHealthy,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ریمیکس، ترجمه فارسی، زیرنویس SRT و صداگذاری",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill(label = "قابل اجرا", color = AfrinaPalette.SageHealthy)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "متن انگلیسی ویدیوی بدون کپی‌رایت یوتیوب را اینجا بگذارید (و در صورت تمایل یک دارایی CC زیر و اسلایدهای گالری را انتخاب کنید) تا سناریو، زیرنویس SRT، فایل صدا و MP4 ساخته شود. دانلود مستقیم فایل از لینک یوتیوب روی موبایل نیازمند کلیپ دانلودشده مجاز یا سرور yt-dlp است.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = englishTranscriptInput,
+                    onValueChange = { englishTranscriptInput = it },
+                    label = { Text("متن یا زیرنویس انگلیسی ویدیوی بدون کپی‌رایت...") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("english_remix_transcript_input"),
+                )
+                selectedRemixAssetId?.let { chosen ->
+                    Spacer(Modifier.height(6.dp))
+                    MonoChip(text = "منبع CC انتخاب‌شده: $chosen (ذکر منبع خودکار فعال)")
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (englishTranscriptInput.isNotBlank()) {
+                            onTranslateAndDubEnglish(englishTranscriptInput, selectedRemixAssetId)
+                            englishTranscriptInput = ""
+                        }
+                    },
+                    enabled = englishTranscriptInput.isNotBlank() && !uiState.isProcessing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("remix_translate_dub_button"),
+                ) {
+                    Text("ساخت ریمیکس فارسی + زیرنویس SRT + صداگذاری MP4")
                 }
             }
         }
@@ -782,15 +869,30 @@ private fun ContentFactoryTab(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(asset.title, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = asset.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
                     StatusPill(
-                        label = asset.verificationStatus.name,
+                        label = asset.verificationStatus.displayNameFa,
                         color = if (asset.verificationStatus == com.example.afrina.core.factory.RightsVerificationStatus.VERIFIED_COMMERCIAL_REMIX) AfrinaPalette.SageHealthy else AfrinaPalette.OchreWarning,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("مجوز: ${asset.licenseType.name} • سازنده: ${asset.originalCreator ?: "ناشناس"}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "مجوز: ${asset.licenseType.displayNameFa} • سازنده: ${asset.originalCreator ?: "ناشناس"}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { selectedRemixAssetId = asset.assetId },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(if (selectedRemixAssetId == asset.assetId) "✓ انتخاب‌شده برای ریمیکس" else "انتخاب برای ریمیکس و ذکر منبع")
+                }
             }
         }
     }
@@ -816,6 +918,32 @@ private fun SocialHubTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                highlightColor = AfrinaPalette.OchreWarning,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "انتشار خودکار اینستاگرام و یوتیوب",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill(label = "در حال کار و تکمیل", color = AfrinaPalette.OchreWarning)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "ربات فروش تلگرام در سرور آماده است؛ انتشار مستقیم خودکار اینستاگرام و یوتیوب در حال تکمیل (نیازمند OAuth رسمی متا/گوگل) و پلتفرم‌های داخلی (آپارات/بله/روبیکا) در «برنامه‌های آینده» قرار دارند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         item {
             Text("مدیریت حساب‌ها (فقط اینستاگرام، یوتیوب و تلگرام):", style = MaterialTheme.typography.titleMedium)
         }

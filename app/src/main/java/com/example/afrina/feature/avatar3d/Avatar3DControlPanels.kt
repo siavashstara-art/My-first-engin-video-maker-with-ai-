@@ -53,6 +53,7 @@ import com.example.afrina.core.avatar.AvatarCustomizationEngine
 import com.example.afrina.core.avatar.AvatarCustomizationState
 import com.example.afrina.core.avatar.BeardStylePreset
 import com.example.afrina.core.avatar.EnvironmentSceneKind
+import com.example.afrina.core.avatar.EyeLensColorPreset
 import com.example.afrina.core.avatar.HairColorPreset
 import com.example.afrina.core.avatar.HairStylePreset
 import com.example.afrina.core.avatar.MakeupStylePreset
@@ -70,13 +71,15 @@ fun Avatar3DCustomizationPanel(
     presets: List<AppearancePreset>,
     isFa: Boolean,
     onRefreshPresets: () -> Unit,
+    onGeneratePosterPrompt: (String) -> Unit = {},
+    onSendDirectorPlanToFactory: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
     val sections = if (isFa) {
-        listOf("ظاهر و حریم", "لباس و اکسسوری", "تناسب و حرکت", "صحنه و پریست")
+        listOf("ظاهر، لنز و پوست", "لباس و اکسسوری", "تناسب و حرکت", "سناریو و آواتار جدید")
     } else {
-        listOf("Look & Privacy", "Wardrobe", "Body & Motion", "Scene & Presets")
+        listOf("Look & Lenses", "Wardrobe & Acc", "Body & Motion", "Director & Presets")
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -102,7 +105,16 @@ fun Avatar3DCustomizationPanel(
                 0 -> LookAndPrivacySection(engine, selectedPersona, currentState, isFa)
                 1 -> WardrobeAndAccessoriesSection(engine, selectedPersona, currentState, isFa)
                 2 -> BodyAndAnimationSection(engine, selectedPersona, currentState, isFa)
-                else -> SceneAndPresetsSection(engine, selectedPersona, currentState, presets, isFa, onRefreshPresets)
+                else -> SceneAndPresetsSection(
+                    engine = engine,
+                    persona = selectedPersona,
+                    state = currentState,
+                    presets = presets,
+                    isFa = isFa,
+                    onRefreshPresets = onRefreshPresets,
+                    onGeneratePosterPrompt = onGeneratePosterPrompt,
+                    onSendDirectorPlanToFactory = onSendDirectorPlanToFactory,
+                )
             }
         }
     }
@@ -158,13 +170,37 @@ private fun LookAndPrivacySection(
         }
     }
 
-    Text(if (isFa) "رنگ پوست" else "Skin Tone", style = MaterialTheme.typography.titleSmall)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (isFa) "رنگ پوست" else "Skin Tone", style = MaterialTheme.typography.titleSmall)
+        OutlinedButton(
+            onClick = { engine.matchSkinToneToOutfit(persona) },
+            modifier = Modifier.testTag("match_skin_to_outfit_button"),
+        ) {
+            Text(if (isFa) "تطبیق با لباس فعلی" else "Match to Outfit")
+        }
+    }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(SkinTonePreset.entries) { tone ->
             FilterChip(
                 selected = state.skinTone == tone,
                 onClick = { engine.setSkinTone(persona, tone) },
                 label = { Text(if (isFa) tone.labelFa else tone.labelEn) },
+            )
+        }
+    }
+
+    Text(if (isFa) "لنز و رنگ چشم" else "Eye Contact Lens", style = MaterialTheme.typography.titleSmall)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(EyeLensColorPreset.entries) { lens ->
+            FilterChip(
+                selected = state.eyeLensColor == lens,
+                onClick = { engine.setEyeLensColor(persona, lens) },
+                label = { Text(if (isFa) lens.labelFa else lens.labelEn) },
+                modifier = Modifier.testTag("eye_lens_chip_${lens.name.lowercase()}"),
             )
         }
     }
@@ -255,7 +291,24 @@ private fun WardrobeAndAccessoriesSection(
     }
 
     HorizontalDivider()
-    Text(if (isFa) "تاتو موقت" else "Temporary Tattoos", style = MaterialTheme.typography.titleSmall)
+    Text(if (isFa) "تاتو موقت و طرح‌های آماده" else "Temporary Tattoos", style = MaterialTheme.typography.titleSmall)
+    val quickTattoos = if (isFa) {
+        listOf("پروانه ظریف", "تاج مینیمال", "نقش اسلیمی", "ستاره شب")
+    } else {
+        listOf("Minimal Crown", "Delicate Butterfly", "Persian Paisley", "Starlight")
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(quickTattoos) { motif ->
+            val selected = motif in state.activeTattoos
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    if (selected) engine.removeTattoo(persona, motif) else engine.addTattoo(persona, motif)
+                },
+                label = { Text(motif) },
+            )
+        }
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,7 +318,7 @@ private fun WardrobeAndAccessoriesSection(
             value = tattooDraft,
             onValueChange = { tattooDraft = it },
             singleLine = true,
-            label = { Text(if (isFa) "نام طرح تاتو" else "Tattoo motif") },
+            label = { Text(if (isFa) "نام طرح تاتو سفارشی" else "Custom tattoo motif") },
             modifier = Modifier.weight(1f),
         )
         IconButton(
@@ -394,8 +447,12 @@ private fun SceneAndPresetsSection(
     presets: List<AppearancePreset>,
     isFa: Boolean,
     onRefreshPresets: () -> Unit,
+    onGeneratePosterPrompt: (String) -> Unit,
+    onSendDirectorPlanToFactory: (String, String) -> Unit,
 ) {
     var presetName by remember { mutableStateOf("") }
+    var targetBrandName by remember { mutableStateOf("") }
+    var generatedDirectorText by remember { mutableStateOf<String?>(null) }
 
     Text(if (isFa) "محیط و نورپردازی سه‌بعدی" else "3D Environment & Lighting", style = MaterialTheme.typography.titleSmall)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -408,6 +465,58 @@ private fun SceneAndPresetsSection(
                 modifier = Modifier.testTag("env_chip_${env.name.lowercase()}"),
             )
         }
+    }
+
+    HorizontalDivider()
+    Text(
+        text = if (isFa) "ساخت آواتار سفارشی، سناریو و کارگردانی تبلیغ" else "Spawn Avatar Preset & Commercial Directing",
+        style = MaterialTheme.typography.titleSmall,
+    )
+    OutlinedTextField(
+        value = targetBrandName,
+        onValueChange = { targetBrandName = it },
+        singleLine = true,
+        label = { Text(if (isFa) "نام برند یا برنامه سفارشی مشتری" else "Target brand or customized app") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Button(
+            onClick = {
+                val brand = targetBrandName.trim().ifBlank { "برند اختصاصی" }
+                engine.savePreset(persona, "آواتار $brand")
+                onRefreshPresets()
+                val script = engine.buildCommercialDirectorPlan(persona, brand)
+                generatedDirectorText = script
+                onSendDirectorPlanToFactory(brand, script)
+            },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("generate_director_plan_button"),
+        ) {
+            Text(if (isFa) "ساخت آواتار + کارگردانی تبلیغ" else "Spawn & Direct Ad")
+        }
+        OutlinedButton(
+            onClick = {
+                val posterPrompt = engine.buildFashionPosterPrompt(persona)
+                onGeneratePosterPrompt(posterPrompt)
+                generatedDirectorText = posterPrompt
+            },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("export_poster_prompt_button"),
+        ) {
+            Text(if (isFa) "پرامپت پوستر استودیویی" else "Poster Prompt")
+        }
+    }
+    generatedDirectorText?.let { plan ->
+        Text(
+            text = plan,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 
     HorizontalDivider()

@@ -87,11 +87,14 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
     private class CachedAvatarRig(
         val stateSnapshot: AvatarCustomizationState,
         val head: CachedMeshBuffers,
+        val leftIris: CachedMeshBuffers,
+        val rightIris: CachedMeshBuffers,
         val hair: CachedMeshBuffers,
         val beard: CachedMeshBuffers?,
         val neck: CachedMeshBuffers,
         val torso: CachedMeshBuffers,
         val outfitAccentSash: CachedMeshBuffers,
+        val decorativeBrooch: CachedMeshBuffers?,
         val upperArmL: CachedMeshBuffers,
         val upperArmR: CachedMeshBuffers,
         val forearmL: CachedMeshBuffers,
@@ -299,6 +302,7 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         Matrix.scaleM(torsoMat, 0, pose.breathScaleXZ, 1f, pose.breathScaleXZ)
         drawMeshWithMatrix(rig.torso, torsoMat, shadingMode, 0)
         drawMeshWithMatrix(rig.outfitAccentSash, torsoMat, shadingMode, 0)
+        rig.decorativeBrooch?.let { drawMeshWithMatrix(it, torsoMat, shadingMode, 0) }
         rig.accessories["necklace"]?.let { drawMeshWithMatrix(it, torsoMat, shadingMode, 0) }
 
         // Neck + Head + Hair + Beard + Head Accessories
@@ -309,6 +313,8 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         Matrix.rotateM(headMat, 0, pose.headNodXDeg, 1f, 0f, 0f)
         drawMeshWithMatrix(rig.neck, headMat, shadingMode, 0)
         drawMeshWithMatrix(rig.head, headMat, shadingMode, facePrivacyMode)
+        drawMeshWithMatrix(rig.leftIris, headMat, shadingMode, facePrivacyMode)
+        drawMeshWithMatrix(rig.rightIris, headMat, shadingMode, facePrivacyMode)
         drawMeshWithMatrix(rig.hair, headMat, shadingMode, facePrivacyMode)
         rig.beard?.let { drawMeshWithMatrix(it, headMat, shadingMode, facePrivacyMode) }
         rig.accessories["crown"]?.let { drawMeshWithMatrix(it, headMat, shadingMode, 0) }
@@ -399,9 +405,13 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         val hasShoes = AccessoryKind.SHOES_AND_BOOTS in state.activeAccessories
         val hasTattoo = AccessoryKind.TEMPORARY_TATTOO in state.activeAccessories || state.activeTattoos.isNotEmpty()
 
+        val (leftIrisMesh, rightIrisMesh) = Procedural3DAvatarRigBuilder.buildEyeIrisMeshes(state)
+
         val rig = CachedAvatarRig(
             stateSnapshot = state,
             head = Procedural3DAvatarRigBuilder.buildHeadMesh(state).copy(baseColorRgb = skinColor).toCachedBuffers(),
+            leftIris = leftIrisMesh.toCachedBuffers(),
+            rightIris = rightIrisMesh.toCachedBuffers(),
             hair = Procedural3DAvatarRigBuilder.buildHairMesh(state).toCachedBuffers(),
             beard = Procedural3DAvatarRigBuilder.buildBeardMesh(state)?.toCachedBuffers(),
             neck = Procedural3DAvatarRigBuilder.buildNeckMesh(state).toCachedBuffers(),
@@ -415,6 +425,7 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
                 offsetY = 0.14f,
                 baseColorRgb = outfitAccent,
             ).toCachedBuffers(),
+            decorativeBrooch = Procedural3DAvatarRigBuilder.buildDecorativeAccessoryMesh(state)?.toCachedBuffers(),
             upperArmL = Procedural3DAvatarRigBuilder.buildLimbSegment(
                 "upperArmL", 0.044f * limbScale, 0.038f * limbScale, 0.26f, outfitPrimary
             ).toCachedBuffers(),

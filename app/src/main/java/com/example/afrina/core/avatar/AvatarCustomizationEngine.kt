@@ -102,6 +102,15 @@ enum class MakeupStylePreset(val labelEn: String, val labelFa: String) {
     SOFT_ROSE("Soft Rose", "رز ملایم"),
 }
 
+enum class EyeLensColorPreset(val labelEn: String, val labelFa: String, val colorRgb: Int) {
+    NATURAL_BROWN("Natural Brown", "قهوه‌ای طبیعی", 0x3D2618),
+    HONEY_AMBER("Honey Amber", "عسلی کهربایی", 0x9C6B24),
+    EMERALD_GREEN("Emerald Green", "سبز زمردی", 0x1E6B47),
+    OCEAN_BLUE("Ocean Blue", "آبی اقیانوسی", 0x2266A8),
+    SMOKE_GREY("Smoke Grey", "طوسی دودی", 0x6E7885),
+    AMETHYST_VIOLET("Amethyst Violet", "بنفش یاقوتی", 0x6C4296),
+}
+
 data class BodyProportionsConfig(
     val heightCm: Int,
     val buildType: String,
@@ -137,6 +146,7 @@ data class AvatarCustomizationState(
     val representationKind: AvatarRepresentationKind = AvatarRepresentationKind.HUMAN_PHOTOREALISTIC,
     val animationState: AvatarAnimationState = AvatarAnimationState.IDLE,
     val skinTone: SkinTonePreset = SkinTonePreset.WARM_OLIVE,
+    val eyeLensColor: EyeLensColorPreset = EyeLensColorPreset.NATURAL_BROWN,
     val hairStyle: HairStylePreset = HairStylePreset.EXECUTIVE_BOB,
     val hairColor: HairColorPreset = HairColorPreset.ESPRESSO_BROWN,
     val beardStyle: BeardStylePreset = BeardStylePreset.CLEAN_SHAVEN,
@@ -389,6 +399,67 @@ class AvatarCustomizationEngine(
     fun setSkinTone(persona: AfrinaPersona, skinTone: SkinTonePreset): AvatarCustomizationState? =
         updateState(persona) { it.copy(skinTone = skinTone) }
 
+    fun setEyeLensColor(persona: AfrinaPersona, lensColor: EyeLensColorPreset): AvatarCustomizationState? =
+        updateState(persona) { it.copy(eyeLensColor = lensColor) }
+
+    /**
+     * Automatically harmonizes skin tone warmth & contrast with the currently worn outfit's palette.
+     */
+    fun matchSkinToneToOutfit(persona: AfrinaPersona): AvatarCustomizationState? =
+        updateState(persona) { state ->
+            val rgb = state.currentOutfit.primaryColorRgb
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            val matchedTone = when {
+                r > b + 35 && r > 90 -> SkinTonePreset.GOLDEN_TAN
+                g > r && g >= b -> SkinTonePreset.WARM_OLIVE
+                b > r + 20 -> SkinTonePreset.NATURAL_FAIR
+                r + g + b < 180 -> SkinTonePreset.RICH_BRONZE
+                else -> SkinTonePreset.WARM_OLIVE
+            }
+            state.copy(skinTone = matchedTone)
+        }
+
+    fun buildFashionPosterPrompt(persona: AfrinaPersona): String {
+        val state = personaStates[persona] ?: return ""
+        val accText = if (state.activeAccessories.isEmpty()) {
+            "minimal styling"
+        } else {
+            state.activeAccessories.joinToString(", ") { it.labelEn }
+        }
+        val tattooText = if (state.activeTattoos.isEmpty()) "" else ", temporary tattoos: ${state.activeTattoos.joinToString(", ")}"
+        return "Photorealistic studio editorial fashion poster featuring ${state.persona.name}, " +
+            "skin tone ${state.skinTone.labelEn}, ${state.eyeLensColor.labelEn} eye lenses, " +
+            "${state.hairStyle.labelEn} hair in ${state.hairColor.labelEn}, ${state.makeupStyle.labelEn} makeup, " +
+            "wearing ${state.currentOutfit.nameEn} (${state.currentOutfit.description}), " +
+            "accessories: $accText$tattooText, in a ${state.activeEnvironment.labelEn} setting, " +
+            "sharp commercial lighting, consistent facial identity"
+    }
+
+    fun buildCommercialDirectorPlan(
+        persona: AfrinaPersona,
+        brandOrProjectName: String,
+    ): String {
+        val state = personaStates[persona] ?: return ""
+        val cleanBrand = brandOrProjectName.trim().ifBlank { "برند اختصاصی آفرینا" }
+        val accessoriesFa = if (state.activeAccessories.isEmpty()) {
+            "استایل ساده"
+        } else {
+            state.activeAccessories.joinToString("، ") { it.labelFa }
+        }
+        val tattooFa = if (state.activeTattoos.isEmpty()) "بدون تاتو" else state.activeTattoos.joinToString("، ")
+        return buildString {
+            appendLine("🎬 سناریو و دکوپاژ کارگردانی تبلیغ ($cleanBrand):")
+            appendLine("• مجری آواتار: ${state.persona.name} | پوست: ${state.skinTone.labelFa} | لنز چشم: ${state.eyeLensColor.labelFa}")
+            appendLine("• مو و آرایش: ${state.hairStyle.labelFa} (${state.hairColor.labelFa}) | پوشش: ${state.currentOutfit.nameFa}")
+            appendLine("• اکسسوری و جزئیات: $accessoriesFa | تاتو: $tattooFa | صحنه: ${state.activeEnvironment.labelFa}")
+            appendLine("۱) پلان افتتاحیه (۰ تا ۵ ثانیه — کلوزآپ چهره و لنز چشم): «به دنیای حرفه‌ای $cleanBrand خوش آمدید...»")
+            appendLine("۲) پلان میانی (۵ تا ۲۰ ثانیه — نمای تمام‌قد و حرکت ${state.animationState.labelFa}): نمایش محصول/خدمت در فضای ${state.activeEnvironment.labelFa} با نورپردازی استودیویی.")
+            appendLine("۳) پلان پایانی و CTA (۲۰ تا ۳۰ ثانیه): دعوت به سفارش فوری و اتصال مستقیم به ربات فروش تلگرام و درگاه برند.")
+        }
+    }
+
     fun setHair(persona: AfrinaPersona, style: HairStylePreset, color: HairColorPreset): AvatarCustomizationState? =
         updateState(persona) { it.copy(hairStyle = style, hairColor = color) }
 
@@ -518,6 +589,7 @@ class AvatarCustomizationEngine(
         representationKind = representationKind.name,
         animationState = animationState.name,
         skinTone = skinTone.name,
+        eyeLensColor = eyeLensColor.name,
         hairStyle = hairStyle.name,
         hairColor = hairColor.name,
         beardStyle = beardStyle.name,
@@ -562,6 +634,7 @@ class AvatarCustomizationEngine(
             representationKind = runCatching { AvatarRepresentationKind.valueOf(dto.representationKind) }.getOrDefault(base.representationKind),
             animationState = runCatching { AvatarAnimationState.valueOf(dto.animationState) }.getOrDefault(base.animationState),
             skinTone = runCatching { SkinTonePreset.valueOf(dto.skinTone) }.getOrDefault(base.skinTone),
+            eyeLensColor = runCatching { EyeLensColorPreset.valueOf(dto.eyeLensColor) }.getOrDefault(base.eyeLensColor),
             hairStyle = runCatching { HairStylePreset.valueOf(dto.hairStyle) }.getOrDefault(base.hairStyle),
             hairColor = runCatching { HairColorPreset.valueOf(dto.hairColor) }.getOrDefault(base.hairColor),
             beardStyle = runCatching { BeardStylePreset.valueOf(dto.beardStyle) }.getOrDefault(base.beardStyle),
@@ -603,6 +676,7 @@ internal data class AvatarStateJson(
     val representationKind: String = "",
     val animationState: String = "",
     val skinTone: String = "",
+    val eyeLensColor: String = "",
     val hairStyle: String = "",
     val hairColor: String = "",
     val beardStyle: String = "",

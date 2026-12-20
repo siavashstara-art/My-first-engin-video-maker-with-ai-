@@ -49,6 +49,14 @@ import com.example.afrina.core.model.ImplementationOrigin
 import com.example.afrina.core.model.ThemePreference
 import com.example.afrina.feature.dashboard.capabilityColor
 
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.ContentCopy
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: SettingsUiState,
@@ -66,13 +74,20 @@ fun SettingsScreen(
     onSaveBackendUrl: (String) -> Unit = {},
     onClearBackendUrl: () -> Unit = {},
     onTestBackendConnection: () -> Unit = {},
+    onRegisterExternalApp: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onDismissIssuedExternalKey: () -> Unit = {},
 ) {
     val strings = LocalAfrinaStrings.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
+    val clipboardManager = LocalClipboardManager.current
     var secretInput by remember { mutableStateOf("") }
     var githubTokenInput by remember { mutableStateOf("") }
     var founderPasscodeInput by remember { mutableStateOf("") }
     var backendUrlInput by remember { mutableStateOf("") }
+    var externalAppIdInput by remember { mutableStateOf("salonyar-app") }
+    var externalAppNameInput by remember { mutableStateOf("سالن‌یار (SalonYar)") }
+    var backendAdminEmail by remember { mutableStateOf("") }
+    var backendAdminPassword by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = modifier
@@ -419,6 +434,157 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // External Multi-App API Gateway (SalonYar, FaceGuard & Face Aging)
+        item {
+            SectionHeader(
+                title = if (isFa) "درگاه API برای برنامه‌های دیگر (سالن‌یار، فیس‌گارد)" else "External Multi-App API Gateway",
+                icon = Icons.Outlined.Hub,
+                origin = ImplementationOrigin.REAL_NETWORK_NO_SECRETS,
+            )
+        }
+        item {
+            AfrinaSurfaceCard(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .testTag("external_app_api_card"),
+                highlightColor = if (uiState.issuedExternalAppKey != null) AfrinaPalette.SageHealthy else AfrinaPalette.TerracottaCopper,
+            ) {
+                Text(
+                    text = if (isFa) {
+                        "برنامه‌های خارجی شما (مانند SalonYar و FaceGuard) می‌توانند با هدر X-Afrina-Api-Key مستقیماً به اندپوینت‌های /v1/ai/image (با حالت FACE_AGING یا POSTER)، /v1/ai/chat، /v1/ai/content و /v1/providers/execute متصل شوند."
+                    } else {
+                        "Connect external apps (SalonYar, FaceGuard) using X-Afrina-Api-Key to /v1/ai/image (FACE_AGING, POSTER), /v1/ai/chat, /v1/ai/content, and /v1/providers/execute."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = externalAppIdInput == "salonyar-app",
+                        onClick = {
+                            externalAppIdInput = "salonyar-app"
+                            externalAppNameInput = "سالن‌یار (SalonYar)"
+                        },
+                        label = { Text("پریست سالن‌یار (SalonYar)") },
+                        modifier = Modifier.testTag("preset_salonyar_chip"),
+                    )
+                    FilterChip(
+                        selected = externalAppIdInput == "faceguard-app",
+                        onClick = {
+                            externalAppIdInput = "faceguard-app"
+                            externalAppNameInput = "فیس‌گارد (FaceGuard • ساخت پیری)"
+                        },
+                        label = { Text("پریست فیس‌گارد (FaceGuard)") },
+                        modifier = Modifier.testTag("preset_faceguard_chip"),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = externalAppIdInput,
+                    onValueChange = { externalAppIdInput = it },
+                    label = { Text("شناسه برنامه (App ID، مثل faceguard-app)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("external_app_id_input"),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = externalAppNameInput,
+                    onValueChange = { externalAppNameInput = it },
+                    label = { Text("نام نمایشی برنامه") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = backendAdminEmail,
+                    onValueChange = { backendAdminEmail = it },
+                    label = { Text("ایمیل بنیان‌گذار در بک‌اند (در صورت نداشتن توکن ذخیره)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = backendAdminPassword,
+                    onValueChange = { backendAdminPassword = it },
+                    label = { Text("رمز عبور بک‌اند") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        onRegisterExternalApp(
+                            externalAppIdInput,
+                            externalAppNameInput,
+                            backendAdminEmail,
+                            backendAdminPassword,
+                        )
+                    },
+                    enabled = !uiState.isRegisteringExternalApp && externalAppIdInput.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("register_external_app_button"),
+                ) {
+                    Text(
+                        if (uiState.isRegisteringExternalApp) {
+                            "در حال ثبت و صدور کلید..."
+                        } else {
+                            "ثبت برنامه و صدور کلید X-Afrina-Api-Key"
+                        }
+                    )
+                }
+                uiState.externalAppRegistrationStatusFa?.let { status ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                uiState.issuedExternalAppKey?.let { key ->
+                    Spacer(Modifier.height(8.dp))
+                    MonoChip(text = "X-Afrina-Api-Key: $key")
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { clipboardManager.setText(AnnotatedString(key)) },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy API Key")
+                            Spacer(Modifier.width(4.dp))
+                            Text("کپی کلید")
+                        }
+                        OutlinedButton(
+                            onClick = onDismissIssuedExternalKey,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Text("مخفی‌سازی کلید")
+                        }
+                    }
+                }
+                uiState.externalAppsCatalogSummaryFa?.let { cat ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = cat,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "اندپوینت آماده ساخت پیری: POST <BACKEND_URL>/v1/ai/image با بدنه {\"prompt\":\"...\",\"transformationMode\":\"FACE_AGING\"} و هدر X-Afrina-Api-Key",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

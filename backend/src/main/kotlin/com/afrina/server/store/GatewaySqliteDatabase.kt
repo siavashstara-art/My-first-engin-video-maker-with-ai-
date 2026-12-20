@@ -27,7 +27,7 @@ import java.sql.DriverManager
  * Enforces real prepared statements, transactions, schema versioning,
  * and reliable crash-restart durability.
  */
-class GatewaySqliteDatabase(
+internal class GatewaySqliteDatabase(
     private val config: ServerConfig,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -135,8 +135,8 @@ class GatewaySqliteDatabase(
                     rate_limit_per_minute INTEGER NOT NULL,
                     daily_quota INTEGER NOT NULL,
                     monthly_quota INTEGER NOT NULL,
-                    caller_user_id TEXT NOT NULL,
-                    caller_role TEXT NOT NULL,
+                    caller_user_id TEXT,
+                    caller_role TEXT,
                     created_at_epoch_ms INTEGER NOT NULL
                 );
             """.trimIndent())
@@ -363,7 +363,7 @@ class GatewaySqliteDatabase(
             ps.setInt(10, app.dailyQuota)
             ps.setInt(11, app.monthlyQuota)
             ps.setString(12, app.callerUserId)
-            ps.setString(13, app.callerRole.name)
+            ps.setString(13, app.callerRole?.name)
             ps.setLong(14, app.createdAtEpochMs)
             ps.executeUpdate()
         }
@@ -394,7 +394,7 @@ class GatewaySqliteDatabase(
                             dailyQuota = rs.getInt("daily_quota"),
                             monthlyQuota = rs.getInt("monthly_quota"),
                             callerUserId = rs.getString("caller_user_id"),
-                            callerRole = Role.valueOf(rs.getString("caller_role")),
+                            callerRole = rs.getString("caller_role")?.let { runCatching { Role.valueOf(it) }.getOrNull() },
                             createdAtEpochMs = rs.getLong("created_at_epoch_ms"),
                         )
                     )

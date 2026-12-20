@@ -58,9 +58,23 @@ data class EnterpriseClientProject(
     val createdAtEpochMs: Long,
 )
 
+data class CustomAvatarBlueprint(
+    val blueprintId: String,
+    val targetBrandOrApp: String,
+    val avatarDisplayName: String,
+    val basePersona: AfrinaPersona,
+    val skinToneSummary: String,
+    val eyeLensSummary: String,
+    val hairSummary: String,
+    val wardrobeAndAccessoriesSummary: String,
+    val directedAdScenario: String,
+    val createdAtEpochMs: Long,
+)
+
 data class NafasFactorySnapshot(
     val orders: List<FactoryWhiteLabelOrder> = emptyList(),
     val clientProjects: List<EnterpriseClientProject> = emptyList(),
+    val customAvatarBlueprints: List<CustomAvatarBlueprint> = emptyList(),
 )
 
 /**
@@ -79,6 +93,7 @@ class NafasAiFactoryEngine(
 ) {
     private val ordersList = mutableListOf<FactoryWhiteLabelOrder>()
     private val projectsMap = linkedMapOf<String, EnterpriseClientProject>()
+    private val avatarBlueprints = mutableListOf<CustomAvatarBlueprint>()
     private val snapshotFlow = MutableStateFlow(NafasFactorySnapshot())
 
     fun observeSnapshot(): StateFlow<NafasFactorySnapshot> = snapshotFlow.asStateFlow()
@@ -255,10 +270,51 @@ class NafasAiFactoryEngine(
         return Result.success(rollbackRev)
     }
 
+    fun createCustomAvatarAndAdBlueprint(
+        actorEditionTier: AfrinaEditionTier,
+        actorTenantId: String,
+        targetBrandOrApp: String,
+        avatarDisplayName: String,
+        basePersona: AfrinaPersona,
+        skinToneSummary: String,
+        eyeLensSummary: String,
+        hairSummary: String,
+        wardrobeAndAccessoriesSummary: String,
+        directedAdScenario: String,
+    ): Result<CustomAvatarBlueprint> {
+        val gov = EditionPermissionPolicy.evaluateFactoryOrClientAction(
+            tier = actorEditionTier,
+            action = FactoryGovernanceAction.CREATE_ECOSYSTEM_AI_OR_PERSONA,
+            actorTenantId = actorTenantId,
+            targetTenantId = targetBrandOrApp,
+        )
+        if (!gov.allowed) {
+            return Result.failure(SecurityException(gov.reasonFa))
+        }
+        val cleanBrand = targetBrandOrApp.trim().ifBlank { "AFRINA Master" }
+        val cleanName = avatarDisplayName.trim().ifBlank { "آواتار اختصاصی $cleanBrand" }
+        val blueprint = CustomAvatarBlueprint(
+            blueprintId = "avt-${UUID.randomUUID().toString().take(8)}",
+            targetBrandOrApp = cleanBrand,
+            avatarDisplayName = cleanName,
+            basePersona = basePersona,
+            skinToneSummary = skinToneSummary,
+            eyeLensSummary = eyeLensSummary,
+            hairSummary = hairSummary,
+            wardrobeAndAccessoriesSummary = wardrobeAndAccessoriesSummary,
+            directedAdScenario = directedAdScenario,
+            createdAtEpochMs = clockEpochMs(),
+        )
+        avatarBlueprints.add(0, blueprint)
+        publishSnapshot()
+        return Result.success(blueprint)
+    }
+
     private fun publishSnapshot() {
         snapshotFlow.value = NafasFactorySnapshot(
             orders = ordersList.toList(),
             clientProjects = projectsMap.values.toList(),
+            customAvatarBlueprints = avatarBlueprints.toList(),
         )
     }
 }

@@ -63,6 +63,7 @@ data class AccessTokenClaims(
     val iatEpochSec: Long,
     val expEpochSec: Long,
     val scopes: List<String>,
+    val tenantId: String = sub,
 )
 
 @Serializable
@@ -223,7 +224,7 @@ class GatewayBackendStore(
 
             val socContent = sqlite.loadAllSocialContent(conn)
             for (sc in socContent) {
-                socialContentItems[sc.contentId] = sc
+                socialContentItems[sc.itemId] = sc
             }
         }
     }
@@ -460,15 +461,14 @@ class GatewayBackendStore(
             }
         }
         return LogoutResponse(
-            success = true,
-            revoked = revoked,
-            message = if (revoked) "Token and session successfully revoked." else "No active token or session to revoke.",
+            loggedOut = true,
+            revokedSession = revoked,
         )
     }
 
     fun verifyAccessToken(rawBearerOrJwt: String): AccessTokenClaims {
         val token = rawBearerOrJwt.removePrefix("Bearer ").trim()
-        val payload = TokenCrypto.verifyAndExtractJwtLikePayload(token, config.tokenSigningSecret)
+        val payload = TokenCrypto.verifyAndExtractPayload(token, config.tokenSigningSecret)
             ?: throw AuthenticationException("Invalid token signature or format.")
         val claims = runCatching { json.decodeFromString<AccessTokenClaims>(payload) }.getOrNull()
             ?: throw AuthenticationException("Malformed token claims payload.")
@@ -494,6 +494,29 @@ class GatewayBackendStore(
         val safeSummary = SecretRedactor.redactText(request.payloadSummary)
 
         if (request.level == ExecutionLevel.LEVEL_3_FOUNDER_APPROVAL) {
+            if (!claims.founderVerified || claims.role != Role.OWNER) {
+                val audit = GatewayAuditRecord(
+                    auditId = "baud-${UUID.randomUUID().toString().take(8)}",
+                    actorUserId = claims.sub,
+                    actorRole = claims.role.name,
+                    action = "LEVEL_3_DENIED_NON_FOUNDER",
+                    target = request.actionName,
+                    outcome = "DENIED",
+                    timestampEpochMs = clockEpochMs(),
+                )
+                sqlite.withTransaction { conn ->
+                    sqlite.insertGatewayAudit(conn, audit)
+                }
+                synchronized(auditRecords) { auditRecords.add(0, audit) }
+                return GatewayEvaluationResponse(
+                    decision = "DENIED",
+                    level = request.level,
+                    reason = "Level-3 operations are strictly reserved for the verified Founder/Owner.",
+                    verifiedActorUserId = claims.sub,
+                    verifiedRole = claims.role,
+                )
+            }
+
             val suppliedApprovalId = request.approvalId
             if (suppliedApprovalId.isNullOrBlank()) {
                 val approvalId = "gw-apr-${UUID.randomUUID().toString().take(8)}"
@@ -664,7 +687,9 @@ class GatewayBackendStore(
         val expSec = (nowMs / 1000L) + config.accessTokenTtlSeconds
         val scopes = when (user.role) {
             Role.OWNER -> listOf("owner:all", "gateway:execute:level1", "gateway:execute:level2", "gateway:execute:level3", "uaps:manage", "social:publish")
+            Role.ADMIN -> listOf("admin:all", "gateway:execute:level1", "gateway:execute:level2", "uaps:manage", "social:publish")
             Role.DEVELOPER -> listOf("dev:api:consume", "gateway:execute:level1", "gateway:execute:level2", "social:publish")
+            Role.SERVICE -> listOf("service:all", "gateway:execute:level1", "gateway:execute:level2")
             Role.USER -> listOf("user:basic", "gateway:execute:level1")
         }
         val claims = AccessTokenClaims(
@@ -918,7 +943,9 @@ class GatewayBackendStore(
         }
 
         val matchingGrant = grants.firstOrNull {
-            it.scope == "*" || it.scope.equals(request.requiredScope, ignoreCase = true)
+            it.scope == "*" ||
+                it.scope.equals(request.requiredScope, ignoreCase = true) ||
+                (it.scope.endsWith(":manage_account") && (request.requiredScope.endsWith(":connect") || request.requiredScope.endsWith(":manage_account")))
         }
 
         if (matchingGrant != null) {
@@ -990,16 +1017,18 @@ class GatewayBackendStore(
     fun connectSocialAccount(
         claims: AccessTokenClaims,
         request: ConnectSocialAccountRequest,
+        tenantId: String = claims.tenantId,
     ): SocialAccountSummary {
+        val effectiveTenantId = if (claims.founderVerified && claims.role == Role.OWNER) tenantId else claims.tenantId
         val decision = authorizeUniversalAction(
             claims,
             UapsAuthorizeRequest(
-                targetTenantId = claims.tenantId,
+                targetTenantId = effectiveTenantId,
                 platform = request.platform.name,
                 projectId = request.projectId,
                 resource = "social_account",
                 operation = "connect",
-                requiredScope = "social:${request.platform.name.lowercase()}:connect",
+                requiredScope = "social:${request.platform.name.lowercase()}:manage_account",
             ),
         )
         if (!decision.allowed) throw AuthorizationException(decision.reason)
@@ -1007,7 +1036,7 @@ class GatewayBackendStore(
         val now = clockEpochMs()
         val account = SocialAccountSummary(
             accountId = "soc-acc-${UUID.randomUUID().toString().take(8)}",
-            ownerTenantId = claims.tenantId,
+            ownerTenantId = effectiveTenantId,
             platform = request.platform,
             accountHandle = request.accountHandle.trim(),
             displayName = request.displayName.trim().ifBlank { request.accountHandle.trim() },
@@ -1086,11 +1115,13 @@ class GatewayBackendStore(
     fun createSocialContent(
         claims: AccessTokenClaims,
         request: CreateSocialContentRequest,
+        tenantId: String = claims.tenantId,
     ): SocialContentSummary {
         val targetAcc = socialAccounts[request.accountId]
             ?: throw ValidationException("Connected account '${request.accountId}' not found.")
         val isFounder = claims.founderVerified && claims.role == Role.OWNER
-        if (!isFounder && targetAcc.ownerTenantId != claims.tenantId) {
+        val effectiveTenantId = if (isFounder) tenantId else claims.tenantId
+        if (!isFounder && targetAcc.ownerTenantId != effectiveTenantId) {
             throw AuthorizationException("Target social account belongs to another tenant.")
         }
 
@@ -1109,7 +1140,7 @@ class GatewayBackendStore(
 
         val item = SocialContentSummary(
             itemId = "soc-item-${UUID.randomUUID().toString().take(8)}",
-            ownerTenantId = claims.tenantId,
+            ownerTenantId = effectiveTenantId,
             platform = request.platform,
             accountId = request.accountId,
             projectId = request.projectId,
@@ -1329,8 +1360,6 @@ class GatewayBackendStore(
         email = email,
         displayName = displayName,
         role = role,
-        editionTier = editionTier,
-        tenantId = tenantId,
         status = status,
         createdAtEpochMs = createdAtEpochMs,
     )

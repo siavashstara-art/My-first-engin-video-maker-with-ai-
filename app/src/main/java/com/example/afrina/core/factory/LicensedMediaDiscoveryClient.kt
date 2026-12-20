@@ -94,6 +94,40 @@ interface PixabayApiService {
     ): Response<PixabaySearchResponseDto>
 }
 
+// --- YouTube Data API v3 Creative Commons Search DTOs ---
+data class YoutubeSearchResponseDto(
+    val items: List<YoutubeSearchItemDto> = emptyList(),
+)
+
+data class YoutubeSearchItemDto(
+    val id: YoutubeVideoIdDto? = null,
+    val snippet: YoutubeSnippetDto? = null,
+)
+
+data class YoutubeVideoIdDto(
+    val videoId: String? = null,
+)
+
+data class YoutubeSnippetDto(
+    val title: String? = null,
+    val description: String? = null,
+    val channelTitle: String? = null,
+    val channelId: String? = null,
+)
+
+interface YouTubeDataApiService {
+    @GET("youtube/v3/search")
+    suspend fun searchCreativeCommonsVideos(
+        @Query("part") part: String = "snippet",
+        @Query("type") type: String = "video",
+        @Query("videoLicense") videoLicense: String = "creativeCommon",
+        @Query("safeSearch") safeSearch: String = "moderate",
+        @Query("maxResults") maxResults: Int = 8,
+        @Query("q") query: String,
+        @Query("key") apiKey: String,
+    ): Response<YoutubeSearchResponseDto>
+}
+
 data class MediaDiscoveryBatchResult(
     val source: AssetSourceKind,
     val assets: List<LicensedMediaAssetRecord>,
@@ -113,6 +147,7 @@ class LicensedMediaDiscoveryClient(
     wikimediaBaseUrl: String = DEFAULT_WIKIMEDIA_BASE_URL,
     internetArchiveBaseUrl: String = DEFAULT_IA_BASE_URL,
     pixabayBaseUrl: String = DEFAULT_PIXABAY_BASE_URL,
+    youtubeBaseUrl: String = DEFAULT_YOUTUBE_BASE_URL,
     okHttpClient: OkHttpClient = SecureHttpClientFactory.createClient(enableBodyLogs = false),
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -145,6 +180,15 @@ class LicensedMediaDiscoveryClient(
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(PixabayApiService::class.java)
+    }
+
+    private val youtubeApi: YouTubeDataApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(youtubeBaseUrl)
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(YouTubeDataApiService::class.java)
     }
 
     suspend fun searchWikimediaCommons(
@@ -401,6 +445,83 @@ class LicensedMediaDiscoveryClient(
         }
     }
 
+    suspend fun searchYoutubeCreativeCommons(
+        tenantId: String,
+        query: String,
+    ): MediaDiscoveryBatchResult {
+        val apiKey = vaultSecretProvider?.readCredentialForAuthorizedTransport(YOUTUBE_DATA_API_VAULT_ALIAS)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: return MediaDiscoveryBatchResult(
+                source = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                assets = emptyList(),
+                statusNoteFa = "کلید YouTube Data API (youtube_data_api_key) در گاوصندوق ثبت نشده است. همچنان می‌توانید متن یا کلیپ دارای مجوز CC دانلودشده را مستقیماً برای ترجمه، زیرنویس فارسی و ریمیکس MP4 وارد کنید.",
+                statusNoteEn = "YouTube Data API key (youtube_data_api_key) is not configured in encrypted vault.",
+            )
+        if (query.isBlank()) {
+            return MediaDiscoveryBatchResult(
+                source = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                assets = emptyList(),
+                statusNoteFa = "عبارت جستجو برای یوتیوب CC خالی است.",
+                statusNoteEn = "YouTube Creative Commons query is empty.",
+            )
+        }
+        return runCatching {
+            val resp = youtubeApi.searchCreativeCommonsVideos(query = query.trim(), apiKey = apiKey)
+            if (!resp.isSuccessful) {
+                return MediaDiscoveryBatchResult(
+                    source = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                    assets = emptyList(),
+                    statusNoteFa = "خطای YouTube Data API (HTTP ${resp.code()}).",
+                    statusNoteEn = "YouTube Data API HTTP ${resp.code()}.",
+                )
+            }
+            val now = clockEpochMs()
+            val items = resp.body()?.items.orEmpty()
+            val mapped = items.mapNotNull { item ->
+                val videoId = item.id?.videoId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val snippet = item.snippet
+                val title = snippet?.title?.takeIf { it.isNotBlank() } ?: "YouTube CC #$videoId"
+                val channel = snippet?.channelTitle?.takeIf { it.isNotBlank() } ?: "YouTube Creator"
+                LicensedMediaAssetRecord(
+                    assetId = "ytcc-$videoId",
+                    ownerTenantId = tenantId,
+                    title = title,
+                    mediaKind = AssetMediaKind.VIDEO,
+                    sourceKind = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                    originalSourceName = "YouTube Creative Commons (CC-BY)",
+                    originalCreator = channel,
+                    sourceUrlOrId = "https://www.youtube.com/watch?v=$videoId",
+                    localOrStreamRef = null,
+                    licenseType = AssetLicenseType.CREATIVE_COMMONS,
+                    licenseEvidence = "YouTube Data API filter videoLicense=creativeCommon (CC-BY attribution required)",
+                    allowsCommercialUse = true,
+                    allowsEditing = true,
+                    allowsDerivativeWork = true,
+                    allowsRedistribution = true,
+                    allowsTranslationAndDubbing = true,
+                    attributionRequired = true,
+                    attributionText = "منبع اصلی: «$title» اثر $channel — youtube.com/watch?v=$videoId (CC-BY)",
+                    verificationStatus = RightsVerificationStatus.VERIFIED_COMMERCIAL_REMIX,
+                    createdAtEpochMs = now,
+                )
+            }
+            MediaDiscoveryBatchResult(
+                source = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                assets = mapped,
+                statusNoteFa = "${mapped.size} ویدیوی Creative Commons از یوتیوب پیدا شد (الزام ذکر منبع CC-BY به‌صورت خودکار در کپشن قرار می‌گیرد).",
+                statusNoteEn = "Fetched ${mapped.size} Creative Commons YouTube videos.",
+            )
+        }.getOrElse { err ->
+            MediaDiscoveryBatchResult(
+                source = AssetSourceKind.YOUTUBE_AUDIO_LIBRARY,
+                assets = emptyList(),
+                statusNoteFa = "خطا در جستجوی یوتیوب CC: ${UapsSecretRedactor.redact(err.message ?: "error")}",
+                statusNoteEn = UapsSecretRedactor.redact(err.message ?: "YouTube API error"),
+            )
+        }
+    }
+
     /**
      * Ingests a user-provided local media asset (from Photo Picker) or external link, strictly running
      * [CopyrightAndRightsIntelligence.classifyInitialVerificationStatus] so unverified links are never
@@ -485,8 +606,10 @@ class LicensedMediaDiscoveryClient(
 
     companion object {
         const val PIXABAY_VAULT_ALIAS = "pixabay_api_key"
+        const val YOUTUBE_DATA_API_VAULT_ALIAS = "youtube_data_api_key"
         const val DEFAULT_WIKIMEDIA_BASE_URL = "https://commons.wikimedia.org/"
         const val DEFAULT_IA_BASE_URL = "https://archive.org/"
         const val DEFAULT_PIXABAY_BASE_URL = "https://pixabay.com/"
+        const val DEFAULT_YOUTUBE_BASE_URL = "https://www.googleapis.com/"
     }
 }

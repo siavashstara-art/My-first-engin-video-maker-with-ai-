@@ -2,9 +2,11 @@ package com.example.afrina.feature.cloudvideo
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,7 +101,11 @@ fun CloudVideoStudioScreen(
     onDeleteJob: (String) -> Unit,
     onSaveVideoToUri: (VideoGenerationJob, Uri) -> Unit,
     onDismissFeedback: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val strings = LocalAfrinaStrings.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
     val context = LocalContext.current
@@ -150,19 +156,18 @@ fun CloudVideoStudioScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.cloudVideoStudioTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = strings.cloudVideoStudioSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
+                        StatusPill(
+                            label = if (isFa) "در حال کار و تکمیل" else "Work in Progress",
+                            color = AfrinaPalette.OchreWarning,
+                        )
                         StatusPill(
                             label = strings.cloudVideoRealProviderBadge,
                             color = if (uiState.providerConfigured && uiState.gatewayConnected) {
@@ -173,6 +178,17 @@ fun CloudVideoStudioScreen(
                             mono = true,
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = strings.cloudVideoStudioTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = strings.cloudVideoStudioSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(10.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

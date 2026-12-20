@@ -39,6 +39,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import java.util.UUID
 
+import com.example.afrina.core.learning.AdaptiveLearningEngine
+import com.example.afrina.core.learning.AdaptiveLearningPolicy
+import com.example.afrina.core.learning.EpistemicClaimInput
+import com.example.afrina.core.learning.EvidenceStrength
+import com.example.afrina.core.learning.FeedbackType
+import com.example.afrina.core.learning.LearningEvaluationDecision
+import com.example.afrina.core.learning.OwnerFeedbackRequest
+import com.example.afrina.core.learning.ReasoningQualitySummary
 import com.example.afrina.core.nafas.NafasSpecialistCoordinator
 import com.example.afrina.core.nafas.NafasSpecialistQueryRequest
 import com.example.afrina.core.persona.AfrinaEditionTier
@@ -132,9 +140,59 @@ class FounderExecutiveAssistant(
         contentFactoryEngine = contentFactoryEngine,
         memoryBridge = memoryBridge,
     ),
+    private val adaptiveLearningEngine: AdaptiveLearningEngine? = null,
 ) {
     private val stateFlow = MutableStateFlow(FounderAssistantState())
     fun observeState(): StateFlow<FounderAssistantState> = stateFlow.asStateFlow()
+
+    suspend fun submitTurnFeedback(
+        turnId: String?,
+        topicKey: String,
+        feedbackText: String,
+        explicitFeedbackType: FeedbackType? = null,
+        evidenceStrength: EvidenceStrength = EvidenceStrength.NONE,
+        evidenceNote: String? = null,
+        priorAssistantWasCorrect: Boolean? = null,
+        proposedCorrectedStatement: String? = null,
+        correctionIsFactuallyValid: Boolean? = null,
+        userSatisfactionRating: Double? = null,
+        preferenceKey: String? = null,
+    ): LearningEvaluationDecision? {
+        val engine = adaptiveLearningEngine ?: return null
+        val matchedTurn = turnId?.let { id -> stateFlow.value.conversationTurns.firstOrNull { it.turnId == id } }
+        return engine.submitOwnerFeedback(
+            OwnerFeedbackRequest(
+                turnId = turnId,
+                topicKey = topicKey,
+                feedbackText = feedbackText,
+                explicitFeedbackType = explicitFeedbackType,
+                evidenceStrength = evidenceStrength,
+                evidenceNote = evidenceNote,
+                priorAssistantStatement = matchedTurn?.assistantReplyEn,
+                priorAssistantWasCorrect = priorAssistantWasCorrect,
+                proposedCorrectedStatement = proposedCorrectedStatement,
+                correctionIsFactuallyValid = correctionIsFactuallyValid,
+                userSatisfactionRating = userSatisfactionRating,
+                preferenceKey = preferenceKey,
+            )
+        )
+    }
+
+    suspend fun evaluateEpistemicClaim(input: EpistemicClaimInput): LearningEvaluationDecision? =
+        adaptiveLearningEngine?.evaluateClaim(input)
+
+    suspend fun updateLearningPolicy(
+        transform: (AdaptiveLearningPolicy) -> AdaptiveLearningPolicy,
+    ): AdaptiveLearningPolicy? = adaptiveLearningEngine?.updatePolicy(transform)
+
+    suspend fun revertLearningFeedback(feedbackId: String): Boolean =
+        adaptiveLearningEngine?.revertFeedback(feedbackId) ?: false
+
+    suspend fun rollbackLearningToVersion(targetVersion: Int): Boolean =
+        adaptiveLearningEngine?.rollbackToVersion(targetVersion) ?: false
+
+    fun getLearningSummary(): ReasoningQualitySummary? =
+        adaptiveLearningEngine?.getReasoningQualitySummary()
 
     suspend fun initializeAndRefreshGreeting(founderName: String = "بنیان‌گذار") {
         val githubConfigured = gitHubAdapter.hasConfiguredToken()
@@ -814,13 +872,18 @@ class FounderExecutiveAssistant(
     ): AssistantTurnRecord {
         val persona = AfrinaPersona.NAFAS
         val recentTurns = stateFlow.value.conversationTurns.take(3)
-        val contextualPrompt = if (recentTurns.isEmpty()) {
+        val historyPrompt = if (recentTurns.isEmpty()) {
             userText
         } else {
             val historyBlock = recentTurns.reversed().joinToString("\n") { t ->
                 "Founder: ${t.userText}\nNAFAS: ${t.assistantReplyFa.take(120)}"
             }
             "$historyBlock\nFounder: $userText"
+        }
+        val contextualPrompt = if (adaptiveLearningEngine != null) {
+            "[EPISTEMIC_POLICY: Prioritize truthfulness, logic, and evidence over user approval. Do not flatter or agree blindly. Admit uncertainty when evidence is insufficient.]\n$historyPrompt"
+        } else {
+            historyPrompt
         }
         val outcome = personaRepository.interactWithPersona(
             persona = persona,
@@ -830,12 +893,15 @@ class FounderExecutiveAssistant(
             explicitSensitiveDataAuthorized = false,
             allowLocalOpenWeight = true,
         )
-        val (en, fa) = when (outcome) {
+        val (rawEn, rawFa) = when (outcome) {
             is com.example.afrina.core.model.AiRouteOutcome.Success -> outcome.outputEn to outcome.outputFa
             is com.example.afrina.core.model.AiRouteOutcome.PaidApprovalRequired -> outcome.proposal.reasonEn to outcome.proposal.reasonFa
             is com.example.afrina.core.model.AiRouteOutcome.PrivacyAuthorizationRequired -> outcome.messageEn to outcome.messageFa
             is com.example.afrina.core.model.AiRouteOutcome.PausedQuotaOrProviderUnavailable -> outcome.messageEn to outcome.messageFa
         }
+        val sanitizer = adaptiveLearningEngine?.let { com.example.afrina.core.learning.AntiSycophancyEvaluator() }
+        val en = sanitizer?.sanitizeResponseTone(rawEn)?.first ?: rawEn
+        val fa = sanitizer?.sanitizeResponseTone(rawFa)?.first ?: rawFa
         return AssistantTurnRecord(
             turnId = "at-${UUID.randomUUID().toString().take(8)}",
             userText = userText,

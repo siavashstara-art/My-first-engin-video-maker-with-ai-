@@ -1,15 +1,39 @@
-name: Android CI/CD Release & AAB Pipeline
+name: AFRINA Android CI/CD (Signed APK, AAB & Secret Checks)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
+    tags: ["v*"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
   workflow_dispatch:
+    inputs:
+      require_release_signing:
+        description: "Fail build if release signing secrets are missing"
+        type: boolean
+        required: false
+        default: false
+      create_draft_release:
+        description: "Attach signed APK/AAB to a DRAFT GitHub Release (requires release_tag)"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "Optional version tag for draft release (e.g. v1.0.0)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    name: Build, Test & Package Android Artifacts
+  build-and-verify:
+    name: Build, Verify & Package Android Artifacts
     runs-on: ubuntu-latest
 
     steps:
@@ -19,111 +43,214 @@ jobs:
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
-          distribution: 'temurin'
-          java-version: '21'
-          cache: 'gradle'
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
 
       - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v3
+        uses: gradle/actions/wrapper-validation@v4
 
       - name: Grant execute permission for Gradle wrapper
         run: chmod +x gradlew
 
-      - name: Decode Release Keystore (requires all 4 release signing secrets)
+      - name: Scan Production Sources for Hardcoded Secrets
+        run: ./gradlew :verifyNoHardcodedSecrets --no-daemon --console=plain
+
+      - name: Inspect Release Signing Secrets Status (Redacted)
+        id: check_signing
+        env:
+          HAS_KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_SP: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KA: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KP: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+          REQUIRE_SIGNING: ${{ inputs.require_release_signing || false }}
+        run: |
+          missing=()
+          [ "$HAS_KS" = "true" ] || missing+=("ANDROID_KEYSTORE_BASE64")
+          [ "$HAS_SP" = "true" ] || missing+=("ANDROID_KEYSTORE_PASSWORD")
+          [ "$HAS_KA" = "true" ] || missing+=("ANDROID_KEY_ALIAS")
+          [ "$HAS_KP" = "true" ] || missing+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "All 4 release signing secrets are configured."
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Missing release signing secrets: ${missing[*]}. Debug keystore fallback is strictly forbidden for release builds."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "SIGNING_STATUS=NOT_CONFIGURED_RELEASE_SKIPPED" >> "$GITHUB_ENV"
+            if [ "$REQUIRE_SIGNING" = "true" ]; then
+              echo "::error::require_release_signing=true, but secrets are missing: ${missing[*]}"
+              exit 1
+            fi
+          fi
+
+      - name: Decode & Verify Release Keystore (Whitespace-Safe for Mobile Paste)
+        if: steps.check_signing.outputs.configured == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
         run: |
-          echo "Decoding release keystore from base64 secret..."
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
-          keytool -list -keystore "${{ github.workspace }}/my-upload-key.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
-          echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> $GITHUB_ENV
-          echo "STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> $GITHUB_ENV
-          echo "KEY_ALIAS=$ANDROID_KEY_ALIAS" >> $GITHUB_ENV
-          echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> $GITHUB_ENV
-          echo "SIGNING_STATUS=CONFIGURED_SIGNED" >> $GITHUB_ENV
+          echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+          echo "::add-mask::$ANDROID_KEY_PASSWORD"
+          echo "::add-mask::$ANDROID_KEY_ALIAS"
 
-      - name: Mark Release Signing Unavailable (Never Fallback to Debug Keystore)
-        env:
-          SIGNING_STATUS: ${{ env.SIGNING_STATUS }}
-        if: env.SIGNING_STATUS == ''
-        run: |
-          echo "::warning::Release signing secrets missing. Skipping Release APK/AAB packaging — debug keystore fallback is strictly forbidden for release builds."
-          echo "SIGNING_STATUS=NOT_CONFIGURED_RELEASE_SKIPPED" >> $GITHUB_ENV
+          KS_PATH="${{ github.workspace }}/my-upload-key.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+          chmod 600 "$KS_PATH"
 
-      - name: Ensure Debug Keystore Exists (Debug Builds & Tests Only)
-        run: |
-          if [ ! -f "debug.keystore" ]; then
-            echo "Generating debug.keystore for debug builds and unit tests only..."
-            keytool -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
-          fi
-
-      - name: Run Backend & Android Unit Tests (JVM & Robolectric)
-        run: ./gradlew :backend:test :app:testDebugUnitTest --continue
-
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug
-
-      - name: Build Release APK (Signed Only)
-        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
-        run: ./gradlew :app:assembleRelease
-
-      - name: Build Release App Bundle (Signed Only)
-        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
-        run: ./gradlew :app:bundleRelease
-
-      - name: Verify Debug APK Artifact
-        run: |
-          ls -la app/build/outputs/apk/debug/app-debug.apk
-          debug_size=$(wc -c < "app/build/outputs/apk/debug/app-debug.apk")
-          if [ "$debug_size" -le 1000 ]; then
-            echo "Error: Debug APK is suspiciously small ($debug_size bytes)."
+          if [ ! -s "$KS_PATH" ]; then
+            echo "::error::Decoded keystore file is empty. Re-check ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
 
-      - name: Verify Signed Release APK & AAB Signatures
-        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
+          keytool -list \
+            -keystore "$KS_PATH" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" > /dev/null
+
+          {
+            echo "KEYSTORE_PATH=$KS_PATH"
+            echo "STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            echo "SIGNING_STATUS=CONFIGURED_SIGNED"
+          } >> "$GITHUB_ENV"
+          echo "Release keystore decoded and alias verified successfully."
+
+      - name: Inject Optional Release App Check Key (Ephemeral CI Resource)
+        env:
+          RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
         run: |
-          release_apk_path=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          release_aab_path=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
-          test -s "$release_apk_path"
-          test -s "$release_aab_path"
-          jarsigner -verify -strict "$release_aab_path"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$release_apk_path"
+          if grep -rq 'name="recaptcha_site_key"' app/src/main/res/values/; then
+            echo "recaptcha_site_key is already defined in existing Android resources; skipping ci_secrets.xml injection."
+          elif [ -n "$RECAPTCHA_SITE_KEY" ]; then
+            echo "::add-mask::$RECAPTCHA_SITE_KEY"
+            python3 - << 'PY'
+          import os
+          from xml.sax.saxutils import escape
+          key = escape(os.environ["RECAPTCHA_SITE_KEY"].strip())
+          out = "app/src/main/res/values/ci_secrets.xml"
+          with open(out, "w", encoding="utf-8") as f:
+              f.write(f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="recaptcha_site_key" translatable="false">{key}</string>\n</resources>\n')
+          PY
+            echo "Ephemeral recaptcha_site_key resource generated for this build."
           else
-            jarsigner -verify -strict "$release_apk_path"
+            echo "::notice::RECAPTCHA_SITE_KEY secret is not set; release build will proceed without App Check reCAPTCHA site key."
           fi
 
-      - name: Generate Build Summary
+      - name: Ensure Debug Keystore Exists (Debug Builds & Unit Tests Only)
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            echo "Generating ephemeral debug.keystore for debug builds and unit tests only..."
+            keytool -genkeypair \
+              -alias androiddebugkey \
+              -keypass android \
+              -keystore debug.keystore \
+              -storepass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+          fi
+
+      - name: Verify Release Readiness
+        env:
+          REQUIRE_SIGNING: ${{ inputs.require_release_signing || false }}
+        run: |
+          if [ "$REQUIRE_SIGNING" = "true" ]; then
+            ./gradlew :verifyReleaseReadiness -PstrictRelease=true --no-daemon --console=plain
+          else
+            ./gradlew :verifyReleaseReadiness --no-daemon --console=plain
+          fi
+
+      - name: Run Backend & Android Unit Tests (JVM & Robolectric)
+        run: ./gradlew :backend:test :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Build Signed Release APK
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
+        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+
+      - name: Build Signed Release AAB (Google Play Bundle)
+        if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
+        run: ./gradlew :app:bundleRelease --no-daemon --console=plain
+
+      - name: Verify Artifact Sizes & Signatures
+        run: |
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DEBUG_APK"
+          debug_size=$(wc -c < "$DEBUG_APK")
+          if [ "$debug_size" -le 100000 ]; then
+            echo "::error::Debug APK is unexpectedly small ($debug_size bytes)."
+            exit 1
+          fi
+
+          if [ "${SIGNING_STATUS:-}" = "CONFIGURED_SIGNED" ]; then
+            RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            RELEASE_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            test -s "$RELEASE_APK"
+            test -s "$RELEASE_AAB"
+
+            jarsigner -verify -strict "$RELEASE_AAB"
+
+            APKSIGNER=""
+            BUILD_TOOLS_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools"
+            if [ -d "$BUILD_TOOLS_DIR" ]; then
+              APKSIGNER=$(find "$BUILD_TOOLS_DIR" -name apksigner | sort -V | tail -n 1)
+            fi
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$RELEASE_APK"
+            else
+              jarsigner -verify -strict "$RELEASE_APK"
+            fi
+          fi
+
+      - name: Generate SHA-256 Checksums & Mobile Build Summary
         run: |
           mkdir -p build-reports
-          debug_apk_size=$(wc -c < "app/build/outputs/apk/debug/app-debug.apk")
-          if [ "${{ env.SIGNING_STATUS }}" = "CONFIGURED_SIGNED" ]; then
-            release_apk_name=$(basename "$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)")
-            release_aab_name=$(basename "$(find app/build/outputs/bundle/release -name '*.aab' | head -n 1)")
+          : > build-reports/SHA256SUMS.txt
+
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          sha256sum "$DEBUG_APK" >> build-reports/SHA256SUMS.txt
+          debug_apk_size=$(wc -c < "$DEBUG_APK")
+
+          if [ "${SIGNING_STATUS:-}" = "CONFIGURED_SIGNED" ]; then
+            RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            RELEASE_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            sha256sum "$RELEASE_APK" "$RELEASE_AAB" >> build-reports/SHA256SUMS.txt
+            release_apk_info="\`$(basename "$RELEASE_APK")\` ($(wc -c < "$RELEASE_APK") bytes)"
+            release_aab_info="\`$(basename "$RELEASE_AAB")\` ($(wc -c < "$RELEASE_AAB") bytes)"
           else
-            release_apk_name="SKIPPED_NO_RELEASE_KEYSTORE"
-            release_aab_name="SKIPPED_NO_RELEASE_KEYSTORE"
+            release_apk_info="SKIPPED (release signing secrets not configured)"
+            release_aab_info="SKIPPED (release signing secrets not configured)"
           fi
 
           cat << EOF > build-reports/build-summary.md
-          # AFRINA Build Summary
+          # AFRINA Automated Build Summary
 
-          - **Commit SHA:** \`${{ github.sha }}\`
-          - **Branch:** \`${{ github.ref_name }}\`
+          - **Commit:** \`${{ github.sha }}\`
+          - **Ref:** \`${{ github.ref_name }}\`
           - **Timestamp:** $(date -u +"%Y-%m-%d %H:%M:%S UTC")
-          - **Test Results:** PASSED (:backend:test & :app:testDebugUnitTest)
-          - **Signing Status:** \`${{ env.SIGNING_STATUS }}\`
+          - **Secret Scan:** PASSED (\`:verifyNoHardcodedSecrets\`)
+          - **Tests:** PASSED (\`:backend:test\`, \`:app:testDebugUnitTest\`)
+          - **Signing Status:** \`${SIGNING_STATUS:-UNKNOWN}\`
           - **Debug APK:** \`app-debug.apk\` ($debug_apk_size bytes)
-          - **Release APK:** \`$release_apk_name\`
-          - **Release AAB:** \`$release_aab_name\`
+          - **Release APK:** $release_apk_info
+          - **Release AAB:** $release_aab_info
+
+          ## SHA-256 Checksums
+          \`\`\`
+          $(cat build-reports/SHA256SUMS.txt)
+          \`\`\`
           EOF
-          cat build-reports/build-summary.md
+
+          cat build-reports/build-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -132,7 +259,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
 
-      - name: Upload Release APK Artifact (Signed Only)
+      - name: Upload Signed Release APK Artifact
         if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         uses: actions/upload-artifact@v4
         with:
@@ -140,7 +267,7 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
 
-      - name: Upload Release AAB Artifact (Signed Only)
+      - name: Upload Signed Release AAB Artifact
         if: env.SIGNING_STATUS == 'CONFIGURED_SIGNED'
         uses: actions/upload-artifact@v4
         with:
@@ -148,9 +275,44 @@ jobs:
           path: app/build/outputs/bundle/release/*.aab
           retention-days: 30
 
-      - name: Upload Build Reports & Summary
+      - name: Upload Build Summary & SHA-256 Checksums
         uses: actions/upload-artifact@v4
         with:
           name: AFRINA-build-reports
           path: build-reports/
           retention-days: 30
+
+      - name: Secure Cleanup of Ephemeral Key Material & CI Secrets
+        if: always()
+        run: |
+          rm -f "${{ github.workspace }}/my-upload-key.jks"
+          rm -f "${{ github.workspace }}/app/src/main/res/values/ci_secrets.xml"
+          echo "Ephemeral signing keystore and CI secret resource removed."
+
+  draft-release:
+    name: Create Private Draft GitHub Release (Optional)
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    if: inputs.create_draft_release == true && inputs.release_tag != ''
+    permissions:
+      contents: write
+    steps:
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Draft Release (Never Auto-Publishes)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          FILES=$(find artifacts -type f \( -name "*.apk" -o -name "*.aab" -o -name "SHA256SUMS.txt" -o -name "build-summary.md" \))
+          if [ -z "$FILES" ]; then
+            echo "::error::No release files found to attach."
+            exit 1
+          fi
+          gh release create "$TAG" $FILES \
+            --draft \
+            --title "AFRINA $TAG (Draft)" \
+            --notes "Automated draft release built via GitHub Actions. Review checksums and test on a physical Android device before publishing."

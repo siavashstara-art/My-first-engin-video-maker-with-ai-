@@ -15,6 +15,24 @@ interface VideoOutputVerifier {
         expectAudioTrack: Boolean,
         audioStatus: AudioMuxStatus,
     ): Result<VideoOutputMetadata>
+
+    fun verify(
+        outputFile: File,
+        outputUriString: String,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        expectAudioTrack: Boolean,
+        audioStatus: AudioMuxStatus,
+        expectedDurationMs: Long?,
+        expectedFps: Int?,
+    ): Result<VideoOutputMetadata> = verify(
+        outputFile = outputFile,
+        outputUriString = outputUriString,
+        expectedWidth = expectedWidth,
+        expectedHeight = expectedHeight,
+        expectAudioTrack = expectAudioTrack,
+        audioStatus = audioStatus,
+    )
 }
 
 /**

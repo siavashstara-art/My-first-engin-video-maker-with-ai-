@@ -99,6 +99,7 @@ class JobAndAiExecutionService(
     private val store: GatewayBackendStore,
     private val platform: DeveloperPlatformService,
     private val upstreamDispatcher: UpstreamAiDispatcher = OkHttpUpstreamAiDispatcher(),
+    private val providerEcosystem: com.afrina.server.providers.UnifiedMultiProviderEcosystem? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jobsById = ConcurrentHashMap<String, GenerationJobResponse>()
@@ -112,6 +113,13 @@ class JobAndAiExecutionService(
             classification = req.dataClassification,
             explicitSensitiveAuthorized = req.explicitSensitiveDataAuthorized,
         )
+        val enrichedPrompt = buildString {
+            append("[Mode:${req.transformationMode}] ")
+            append(req.prompt.trim())
+            if (!req.referenceImageBase64OrUrl.isNullOrBlank()) {
+                append(" | ReferenceProvided=true")
+            }
+        }
         return executeManagedAiJob(
             caller = caller,
             capability = CapabilityType.IMAGE_GENERATION,
@@ -120,7 +128,7 @@ class JobAndAiExecutionService(
             requestedRating = req.requestedContentRating,
             explicitBudgetApprovalId = req.explicitBudgetApprovalId,
             idempotencyKey = req.idempotencyKey,
-            prompt = req.prompt,
+            prompt = enrichedPrompt,
             estimatedCostUsd = 0.0,
         )
     }
@@ -300,23 +308,42 @@ class JobAndAiExecutionService(
             CapabilityType.CONTENT_GENERATION,
             CapabilityType.AUDIO_TTS_STT -> {
                 val key = config.geminiApiKey
-                if (key.isNullOrBlank()) {
-                    recordFailedJobAndThrowUnavailable(
-                        jobId = jobId,
-                        caller = caller,
-                        capability = capability,
-                        providerId = providerId,
-                        modelId = modelId,
-                        dataClassification = dataClassification,
-                        requestedRating = requestedRating,
-                        approvalId = approval?.approvalId,
-                        idempotencyKey = idempotencyKey,
-                        estimatedCostUsd = estimatedCostUsd,
-                        now = now,
-                        reason = "Upstream AI provider secret (AFRINA_GEMINI_API_KEY) is not configured on server.",
-                    )
-                } else {
+                if (!key.isNullOrBlank()) {
                     upstreamDispatcher.invokeGeminiText(key, modelId, prompt)
+                } else {
+                    val modality = when (capability) {
+                        CapabilityType.IMAGE_GENERATION -> com.afrina.server.providers.ProviderModality.IMAGE
+                        CapabilityType.AUDIO_TTS_STT -> com.afrina.server.providers.ProviderModality.AUDIO
+                        else -> com.afrina.server.providers.ProviderModality.TEXT
+                    }
+                    val ecoResp = providerEcosystem?.routeAndExecute(
+                        com.afrina.server.providers.UnifiedProviderRequest(
+                            modality = modality,
+                            prompt = prompt,
+                            modelId = modelId,
+                            allowPaidFallback = false,
+                            explicitOwnerPaidApproval = false,
+                            selfHostedInfraAvailable = false,
+                        )
+                    )
+                    if (ecoResp != null && ecoResp.ok) {
+                        Result.success("""{"provider":"${ecoResp.providerId}","model":"${ecoResp.modelId}","output":"${ecoResp.outputText ?: ecoResp.outputArtifactRef.orEmpty()}"}""")
+                    } else {
+                        recordFailedJobAndThrowUnavailable(
+                            jobId = jobId,
+                            caller = caller,
+                            capability = capability,
+                            providerId = providerId,
+                            modelId = modelId,
+                            dataClassification = dataClassification,
+                            requestedRating = requestedRating,
+                            approvalId = approval?.approvalId,
+                            idempotencyKey = idempotencyKey,
+                            estimatedCostUsd = estimatedCostUsd,
+                            now = now,
+                            reason = "Upstream AI provider secret (AFRINA_GEMINI_API_KEY) or self-hosted GPU endpoint is not configured on server.",
+                        )
+                    }
                 }
             }
             CapabilityType.CLIENT_DEV_SANDBOX -> {

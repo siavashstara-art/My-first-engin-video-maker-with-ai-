@@ -33,6 +33,11 @@ data class SettingsUiState(
     val serviceDiagnostics: List<ExternalServiceDiagnostic> = emptyList(),
     val lastSecurityFeedbackFa: String? = null,
     val auditLogs: List<AuditLogEntry> = emptyList(),
+    val isRegisteringExternalApp: Boolean = false,
+    val externalAppRegistrationStatusFa: String? = null,
+    val issuedExternalAppKey: String? = null,
+    val issuedExternalAppId: String? = null,
+    val externalAppsCatalogSummaryFa: String? = null,
 )
 
 class SettingsViewModel(
@@ -61,6 +66,7 @@ class SettingsViewModel(
     )
     private val backendHealthState = MutableStateFlow<String?>(null)
     private val securityFeedbackState = MutableStateFlow<String?>(null)
+    private val externalAppState = MutableStateFlow(ExternalAppRegistrationBundle())
     private val gatewayFlow = founderExecutionGateway?.observeSnapshot()
         ?: MutableStateFlow(GatewayStateSnapshot())
 
@@ -74,9 +80,9 @@ class SettingsViewModel(
             securityFeedbackState,
             notificationRepository.observeAuditLogs(),
             backendUrlState,
-            backendHealthState,
-        ) { diag, fb, logs, backendUrl, backendHealth ->
-            ExtraSettingsBundle(diag, fb, logs, backendUrl, backendHealth)
+            combine(backendHealthState, externalAppState) { health, ext -> health to ext },
+        ) { diag, fb, logs, backendUrl, healthAndExt ->
+            ExtraSettingsBundle(diag, fb, logs, backendUrl, healthAndExt.first, healthAndExt.second)
         },
     ) { prefs, masked, ghMasked, gwSnap, extra ->
         SettingsUiState(
@@ -90,6 +96,11 @@ class SettingsViewModel(
             serviceDiagnostics = extra.diag,
             lastSecurityFeedbackFa = extra.fb,
             auditLogs = extra.logs,
+            isRegisteringExternalApp = extra.externalApp.isRegistering,
+            externalAppRegistrationStatusFa = extra.externalApp.statusFa,
+            issuedExternalAppKey = extra.externalApp.issuedKey,
+            issuedExternalAppId = extra.externalApp.issuedAppId,
+            externalAppsCatalogSummaryFa = extra.externalApp.catalogSummaryFa,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -257,6 +268,91 @@ class SettingsViewModel(
         }
     }
 
+    fun registerExternalClientApp(
+        appId: String,
+        appName: String,
+        founderEmail: String,
+        founderPassword: String,
+    ) {
+        val cleanAppId = appId.trim().lowercase().replace(" ", "-")
+        val cleanAppName = appName.trim().ifBlank { cleanAppId }
+        val url = backendUrlState.value.trim()
+        val client = controlPlaneBackendClient
+        if (cleanAppId.isBlank()) {
+            externalAppState.value = externalAppState.value.copy(
+                statusFa = "شناسه برنامه (مثلاً salonyar-app یا faceguard-app) الزامی است.",
+            )
+            return
+        }
+        if (client == null || url.isBlank()) {
+            externalAppState.value = externalAppState.value.copy(
+                statusFa = "ابتدا نشانی سرور Control-Plane (:backend) را در بخش بالا ذخیره کنید تا کلید زنده X-Afrina-Api-Key صادر شود.",
+            )
+            return
+        }
+        viewModelScope.launch {
+            externalAppState.value = externalAppState.value.copy(
+                isRegistering = true,
+                statusFa = "در حال احراز هویت و ثبت $cleanAppId در درگاه API...",
+            )
+            val storedBearer = vaultCryptoManager.readDecryptedCredentialRaw(CREDENTIAL_ALIAS).orEmpty()
+            val bearerResult = if (founderEmail.isNotBlank() && founderPassword.isNotBlank()) {
+                client.loginFounder(url, founderEmail, founderPassword).map { it.accessToken }
+            } else if (storedBearer.isNotBlank()) {
+                Result.success(storedBearer)
+            } else {
+                Result.failure(IllegalStateException("ایمیل و رمز بنیان‌گذار در بک‌اند یا توکن Control-Plane برای صدور کلید نیاز است."))
+            }
+
+            val accessToken = bearerResult.getOrElse { err ->
+                externalAppState.value = externalAppState.value.copy(
+                    isRegistering = false,
+                    statusFa = err.message ?: "خطا در ورود به بک‌اند",
+                )
+                return@launch
+            }
+
+            val createdRes = client.createExternalClientApp(
+                baseUrl = url,
+                accessToken = accessToken,
+                appId = cleanAppId,
+                name = cleanAppName,
+            )
+            createdRes.fold(
+                onSuccess = { created ->
+                    val catalogRes = client.fetchIntegrationCatalogJson(url, null, created.apiKey)
+                    val catalogNote = catalogRes.fold(
+                        onSuccess = { "کاتالوگ اندپوینت‌ها با موفقیت دریافت شد (پشتیبانی کامل از FACE_AGING، چت و تولید تصویر/محتوا)." },
+                        onFailure = { "برنامه ثبت شد؛ دریافت کاتالوگ: ${it.message}" },
+                    )
+                    externalAppState.value = ExternalAppRegistrationBundle(
+                        isRegistering = false,
+                        statusFa = "برنامه «${created.name}» (${created.appId}) با موفقیت متصل شد. کلید زیر را فقط یک‌بار کپی و در برنامه مقصد قرار دهید:",
+                        issuedKey = created.apiKey,
+                        issuedAppId = created.appId,
+                        catalogSummaryFa = catalogNote,
+                    )
+                    notificationRepository.recordAudit(
+                        actor = "Founder",
+                        action = "ISSUE_EXTERNAL_APP_KEY",
+                        target = created.appId,
+                        outcome = "API_KEY_ISSUED",
+                    )
+                },
+                onFailure = { err ->
+                    externalAppState.value = externalAppState.value.copy(
+                        isRegistering = false,
+                        statusFa = err.message ?: "خطا در ثبت برنامه در بک‌اند",
+                    )
+                },
+            )
+        }
+    }
+
+    fun dismissIssuedExternalKey() {
+        externalAppState.value = externalAppState.value.copy(issuedKey = null)
+    }
+
     fun refreshDiagnostics() {
         viewModelScope.launch {
             diagnosticsState.value = diagnosticsAdapter?.runFullDiagnostics().orEmpty()
@@ -264,12 +360,21 @@ class SettingsViewModel(
         }
     }
 
+    private data class ExternalAppRegistrationBundle(
+        val isRegistering: Boolean = false,
+        val statusFa: String? = null,
+        val issuedKey: String? = null,
+        val issuedAppId: String? = null,
+        val catalogSummaryFa: String? = null,
+    )
+
     private data class ExtraSettingsBundle(
         val diag: List<ExternalServiceDiagnostic>,
         val fb: String?,
         val logs: List<AuditLogEntry>,
         val backendUrl: String,
         val backendHealth: String?,
+        val externalApp: ExternalAppRegistrationBundle,
     )
 
     private companion object {

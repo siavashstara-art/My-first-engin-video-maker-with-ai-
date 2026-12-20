@@ -318,6 +318,58 @@ object Procedural3DAvatarRigBuilder {
         return map
     }
 
+    fun buildEyeIrisMeshes(state: AvatarCustomizationState): Pair<MeshGeometry3D, MeshGeometry3D> {
+        val color = state.eyeLensColor.colorRgb
+        val left = createBox(
+            name = "left_iris",
+            wx = 0.022f,
+            hy = 0.018f,
+            dz = 0.014f,
+            offsetY = 0.146f,
+            offsetZ = 0.109f,
+            baseColorRgb = color,
+        ).let { mesh ->
+            val shifted = mesh.positions.copyOf()
+            var i = 0
+            while (i < shifted.size) {
+                shifted[i] -= 0.036f
+                i += 3
+            }
+            mesh.copy(positions = shifted)
+        }
+        val right = createBox(
+            name = "right_iris",
+            wx = 0.022f,
+            hy = 0.018f,
+            dz = 0.014f,
+            offsetY = 0.146f,
+            offsetZ = 0.109f,
+            baseColorRgb = color,
+        ).let { mesh ->
+            val shifted = mesh.positions.copyOf()
+            var i = 0
+            while (i < shifted.size) {
+                shifted[i] += 0.036f
+                i += 3
+            }
+            mesh.copy(positions = shifted)
+        }
+        return left to right
+    }
+
+    fun buildDecorativeAccessoryMesh(state: AvatarCustomizationState): MeshGeometry3D? {
+        if (AccessoryKind.DECORATIVE_ACCESSORY !in state.activeAccessories) return null
+        return createBox(
+            name = "decorative_brooch",
+            wx = 0.036f,
+            hy = 0.036f,
+            dz = 0.02f,
+            offsetY = 0.36f,
+            offsetZ = 0.128f,
+            baseColorRgb = 0xE5C158,
+        )
+    }
+
     private data class TorsoRing(val y: Float, val rx: Float, val rz: Float)
 
     private fun createSculptedTorso(

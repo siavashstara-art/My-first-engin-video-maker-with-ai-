@@ -78,6 +78,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_5_6,
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -189,6 +190,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_5_6,
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -249,6 +251,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_5_6,
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -306,6 +309,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_5_6,
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -363,6 +367,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_5_6,
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -419,6 +424,7 @@ class AfrinaDatabaseMigrationTest {
             .addMigrations(
                 AfrinaDatabase.MIGRATION_6_7,
                 AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()
@@ -480,7 +486,10 @@ class AfrinaDatabaseMigrationTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_7_8)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_7_8,
+                AfrinaDatabase.MIGRATION_8_9,
+            )
             .allowMainThreadQueries()
             .build()
 

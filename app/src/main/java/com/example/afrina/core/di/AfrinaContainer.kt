@@ -60,12 +60,17 @@ import com.example.afrina.core.strategy.StrategicGovernanceRepository
 import com.example.afrina.core.authority.EmergencyControlCenter
 import com.example.afrina.core.authority.UniversalAuthoritySystem
 import com.example.afrina.core.factory.AfrinaContentFactoryEngine
+import com.example.afrina.core.factory.ConversationalVideoDirector
 import com.example.afrina.core.factory.LicensedMediaDiscoveryClient
 import com.example.afrina.core.factory.NafasAiFactoryEngine
+import com.example.afrina.core.learning.AdaptiveLearningEngine
+import com.example.afrina.core.learning.RoomAdaptiveLearningStore
 import com.example.afrina.core.nafas.NafasSpecialistCoordinator
 import com.example.afrina.core.social.AfrinaSocialHubEngine
 import com.example.afrina.core.social.RealSocialPlatformTransport
 import com.example.afrina.core.video.AndroidMediaCodecVideoComposer
+import com.example.afrina.core.videobehavior.NeuroEmotionalBehaviorEngine
+import com.example.afrina.core.videobehavior.VideoProviderBehaviorMapper
 import com.example.afrina.core.voice.AndroidSpeechToTextEngine
 import com.example.afrina.core.voice.AndroidTextToSpeechOutputPort
 import com.example.afrina.core.voice.RealTimeVoiceConversationEngine
@@ -228,6 +233,20 @@ class AfrinaContainer(context: Context) {
 
     val nafasAiFactoryEngine = NafasAiFactoryEngine()
 
+    // Independent creative video character behavior engine (strictly decoupled from central assistant & adaptive learning)
+    val videoBehaviorEngine = NeuroEmotionalBehaviorEngine()
+    val videoProviderBehaviorMapper = VideoProviderBehaviorMapper()
+    val conversationalVideoDirector = ConversationalVideoDirector(
+        behaviorEngine = videoBehaviorEngine,
+        providerMapper = videoProviderBehaviorMapper,
+    )
+
+    val adaptiveLearningEngine = AdaptiveLearningEngine(
+        memoryBridge = persistentSharedMemoryBridge,
+        auditLogDao = database.auditLogDao(),
+        persistenceStore = RoomAdaptiveLearningStore(database.adaptiveLearningDao()),
+    )
+
     val founderExecutiveAssistant = FounderExecutiveAssistant(
         projectRepository = projectRepository,
         agentRepository = agentRepository,
@@ -244,6 +263,7 @@ class AfrinaContainer(context: Context) {
         socialHubEngine = socialHubEngine,
         contentFactoryEngine = contentFactoryEngine,
         nafasCoordinator = nafasSpecialistCoordinator,
+        adaptiveLearningEngine = adaptiveLearningEngine,
     )
 
     val imageGenerationRepository: ImageGenerationRepository = LocalImageGenerationRepository(
@@ -276,6 +296,8 @@ class AfrinaContainer(context: Context) {
         appScope.launch {
             SeedDataInitializer.ensureSeeded(database)
             strategicGovernanceRepository.seedDefaultStrategicState()
+            persistentSharedMemoryBridge.hydrateFromDatabase()
+            adaptiveLearningEngine.hydrateFromStore()
             contentFactoryEngine.registerEmergencyHooks()
             universalAuthoritySystem.hydrateFromDatabase()
             socialHubEngine.hydrateFromDatabase()

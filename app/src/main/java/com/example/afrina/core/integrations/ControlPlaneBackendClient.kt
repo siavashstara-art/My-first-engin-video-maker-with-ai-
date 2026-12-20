@@ -111,6 +111,15 @@ data class BackendAiJobResponse(
     val failureReason: String? = null,
 )
 
+data class ExternalClientAppCreated(
+    val appId: String,
+    val name: String,
+    val tenantId: String,
+    val editionTier: String,
+    val apiKey: String,
+    val allowedCapabilities: List<String>,
+)
+
 /**
  * Real HTTP client connecting the Android app to the `:backend` Ktor Control-Plane Server
  * when the Founder configures a live VPS/Cloud backend URL. Fails closed if URL is blank or unreachable.
@@ -140,7 +149,7 @@ class ControlPlaneBackendClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("خطای سلامت بک‌اند: HTTP ${resp.code}")
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = unwrapEnvelopeData(resp.body?.string().orEmpty())
                 healthAdapter.fromJson(body) ?: throw IllegalStateException("پاسخ سلامت بک‌اند نامعتبر است.")
             }
         }
@@ -163,7 +172,7 @@ class ControlPlaneBackendClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("احراز هویت بک‌اند رد شد (HTTP ${resp.code}).")
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = unwrapEnvelopeData(resp.body?.string().orEmpty())
                 authRespAdapter.fromJson(body) ?: throw IllegalStateException("پاسخ ورود بک‌اند نامعتبر است.")
             }
         }
@@ -242,6 +251,149 @@ class ControlPlaneBackendClient(
         }
     }
 
+    suspend fun listProvidersJson(
+        baseUrl: String,
+        accessToken: String?,
+        apiKey: String?,
+    ): Result<String> = getAuthorizedJson(baseUrl, "/v1/providers", accessToken, apiKey)
+
+    suspend fun getProviderMetricsJson(
+        baseUrl: String,
+        accessToken: String?,
+        apiKey: String?,
+    ): Result<String> = getAuthorizedJson(baseUrl, "/v1/providers/metrics", accessToken, apiKey)
+
+    suspend fun getTelegramStatusJson(
+        baseUrl: String,
+        accessToken: String,
+    ): Result<String> = getAuthorizedJson(baseUrl, "/v1/telegram/status", accessToken, null)
+
+    suspend fun executeUnifiedProviderJson(
+        baseUrl: String,
+        accessToken: String?,
+        apiKey: String?,
+        jsonBody: String,
+    ): Result<String> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/providers/execute",
+        accessToken = accessToken,
+        apiKey = apiKey,
+        jsonBody = jsonBody,
+        parser = { it.takeIf { s -> s.isNotBlank() } },
+    )
+
+    suspend fun createExternalClientApp(
+        baseUrl: String,
+        accessToken: String,
+        appId: String,
+        name: String,
+        allowedCapabilities: List<String> = listOf(
+            "TEXT_REASONING",
+            "IMAGE_GENERATION",
+            "CONTENT_GENERATION",
+            "AUDIO_TTS_STT",
+            "VIDEO_GENERATION",
+        ),
+        editionTier: String = "PRO",
+    ): Result<ExternalClientAppCreated> = withContext(Dispatchers.IO) {
+        val cleanId = appId.trim().lowercase().replace(" ", "-")
+        val cleanName = name.trim().ifBlank { cleanId }
+        val payload = org.json.JSONObject().apply {
+            put("appId", cleanId)
+            put("name", cleanName)
+            put("allowedCapabilities", org.json.JSONArray(allowedCapabilities))
+            put("editionTier", editionTier)
+        }.toString()
+        postAuthorizedJson(
+            baseUrl = baseUrl,
+            path = "/v1/apps",
+            accessToken = accessToken,
+            apiKey = null,
+            jsonBody = payload,
+            parser = { raw ->
+                val data = org.json.JSONObject(unwrapEnvelopeData(raw))
+                val appObj = data.optJSONObject("application") ?: return@postAuthorizedJson null
+                val credObj = data.optJSONObject("initialCredential") ?: return@postAuthorizedJson null
+                val capsJson = appObj.optJSONArray("allowedCapabilities")
+                val caps = buildList {
+                    if (capsJson != null) {
+                        for (i in 0 until capsJson.length()) add(capsJson.optString(i))
+                    }
+                }
+                ExternalClientAppCreated(
+                    appId = appObj.optString("appId", cleanId),
+                    name = appObj.optString("name", cleanName),
+                    tenantId = appObj.optString("tenantId", ""),
+                    editionTier = appObj.optString("editionTier", editionTier),
+                    apiKey = credObj.optString("clientSecret", ""),
+                    allowedCapabilities = caps,
+                )
+            },
+        )
+    }
+
+    suspend fun issueExternalAppApiKey(
+        baseUrl: String,
+        accessToken: String,
+        appId: String,
+    ): Result<String> = postAuthorizedJson(
+        baseUrl = baseUrl,
+        path = "/v1/apps/${appId.trim()}/credentials",
+        accessToken = accessToken,
+        apiKey = null,
+        jsonBody = "{}",
+        parser = { raw ->
+            val data = org.json.JSONObject(unwrapEnvelopeData(raw))
+            data.optString("clientSecret").takeIf { it.isNotBlank() }
+        },
+    )
+
+    suspend fun listExternalAppsJson(
+        baseUrl: String,
+        accessToken: String,
+    ): Result<String> = getAuthorizedJson(baseUrl, "/v1/apps", accessToken, null)
+
+    suspend fun fetchIntegrationCatalogJson(
+        baseUrl: String,
+        accessToken: String?,
+        apiKey: String?,
+    ): Result<String> = getAuthorizedJson(baseUrl, "/v1/apps/integration-catalog", accessToken, apiKey)
+
+    private fun unwrapEnvelopeData(rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isBlank()) return trimmed
+        return runCatching {
+            val obj = org.json.JSONObject(trimmed)
+            val data = obj.opt("data")
+            when (data) {
+                is org.json.JSONObject -> data.toString()
+                is org.json.JSONArray -> data.toString()
+                else -> trimmed
+            }
+        }.getOrDefault(trimmed)
+    }
+
+    private suspend fun getAuthorizedJson(
+        baseUrl: String,
+        path: String,
+        accessToken: String?,
+        apiKey: String?,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val normalized = normalizeUrl(baseUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("آدرس سرور بک‌اند نامعتبر است."))
+        runCatching {
+            val builder = Request.Builder().url("$normalized$path").get()
+            applyCredentials(builder, accessToken, apiKey)
+            okHttpClient.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("خطای درخواست به $path (HTTP ${resp.code})")
+                }
+                resp.body?.string().orEmpty().takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("پاسخ خالی از $path")
+            }
+        }
+    }
+
     private suspend fun <T> postAuthorizedJson(
         baseUrl: String,
         path: String,
@@ -261,7 +413,7 @@ class ControlPlaneBackendClient(
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("خطای درخواست به $path (HTTP ${resp.code})")
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = unwrapEnvelopeData(resp.body?.string().orEmpty())
                 parser(body) ?: throw IllegalStateException("پاسخ نامعتبر از $path")
             }
         }

@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BuildCircle
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.FaceRetouchingNatural
 import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
@@ -90,14 +92,17 @@ import com.example.afrina.feature.social.SocialAndFactoryScreen
 import com.example.afrina.feature.social.SocialAndFactoryViewModel
 import com.example.afrina.core.avatar.AvatarCustomizationEngine
 import com.example.afrina.feature.avatar3d.Afrina3DStudioScreen
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.width
 
-enum class AfrinaDestination(val route: String, val icon: ImageVector) {
-    Dashboard("dashboard", Icons.Outlined.Dashboard),
-    Projects("projects", Icons.Outlined.FolderCopy),
-    Agents("agents", Icons.Outlined.SmartToy),
-    VideoStudio("video", Icons.Outlined.MovieCreation),
-    Pipelines("pipelines", Icons.Outlined.BuildCircle),
-    Settings("settings", Icons.Outlined.Settings),
+enum class AfrinaDestination(val route: String, val icon: ImageVector, val showInPrimaryBar: Boolean = true) {
+    Dashboard("dashboard", Icons.Outlined.Dashboard, showInPrimaryBar = true),
+    Projects("projects", Icons.Outlined.FolderCopy, showInPrimaryBar = true),
+    Agents("agents", Icons.Outlined.SmartToy, showInPrimaryBar = true),
+    VideoStudio("video", Icons.Outlined.MovieCreation, showInPrimaryBar = true),
+    Pipelines("pipelines", Icons.Outlined.BuildCircle, showInPrimaryBar = false),
+    Settings("settings", Icons.Outlined.Settings, showInPrimaryBar = true),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,6 +136,7 @@ fun AfrinaRootShell(
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
 
     var showNotifications by remember { mutableStateOf(false) }
+    var showCapabilitiesMenu by remember { mutableStateOf(false) }
     var studioTabIndex by remember { mutableStateOf(0) }
 
     val navigateTo: (AfrinaDestination) -> Unit = { dest ->
@@ -181,6 +187,16 @@ fun AfrinaRootShell(
                         },
                         actions = {
                             IconButton(
+                                onClick = { showCapabilitiesMenu = true },
+                                modifier = Modifier.testTag("capabilities_menu_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Menu,
+                                    contentDescription = if (isFa) "منوی قابلیت‌های در دست احداث و آینده" else "Capabilities Menu",
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                            IconButton(
                                 onClick = { showNotifications = true },
                                 modifier = Modifier.testTag("notifications_button"),
                             ) {
@@ -223,7 +239,7 @@ fun AfrinaRootShell(
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            AfrinaDestination.entries.forEach { dest ->
+                            AfrinaDestination.entries.filter { it.showInPrimaryBar }.forEach { dest ->
                                 val selected = currentRoute == dest.route
                                 NavigationBarItem(
                                     selected = selected,
@@ -263,7 +279,7 @@ fun AfrinaRootShell(
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(12.dp))
-                        AfrinaDestination.entries.forEach { dest ->
+                        AfrinaDestination.entries.filter { it.showInPrimaryBar }.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationRailItem(
                                 selected = selected,
@@ -346,7 +362,7 @@ fun AfrinaRootShell(
                                     SegmentedButton(
                                         selected = studioTabIndex == 0,
                                         onClick = { studioTabIndex = 0 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                                         modifier = Modifier.testTag("studio_mode_content_factory"),
                                     ) {
                                         Text(
@@ -358,7 +374,7 @@ fun AfrinaRootShell(
                                     SegmentedButton(
                                         selected = studioTabIndex == 1,
                                         onClick = { studioTabIndex = 1 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
                                         modifier = Modifier.testTag("studio_mode_video"),
                                     ) {
                                         Text(
@@ -370,23 +386,11 @@ fun AfrinaRootShell(
                                     SegmentedButton(
                                         selected = studioTabIndex == 2,
                                         onClick = { studioTabIndex = 2 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
+                                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
                                         modifier = Modifier.testTag("studio_mode_image"),
                                     ) {
                                         Text(
                                             text = strings.studioTabImageLabel,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    SegmentedButton(
-                                        selected = studioTabIndex == 3,
-                                        onClick = { studioTabIndex = 3 },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
-                                        modifier = Modifier.testTag("studio_mode_cloud_video"),
-                                    ) {
-                                        Text(
-                                            text = strings.studioTabCloudVideoLabel,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -423,6 +427,7 @@ fun AfrinaRootShell(
                                                 onCreateEnterpriseClientProject = socialAndFactoryViewModel::createEnterpriseClientProject,
                                                 onRunNafasSpecialistQuery = socialAndFactoryViewModel::runNafasSpecialistDomainQuery,
                                                 onCreateSalesReel60s = socialAndFactoryViewModel::createSalesReel60s,
+                                                onTranslateAndDubEnglish = socialAndFactoryViewModel::translateAndDubEnglishSource,
                                             )
                                         }
                                         1 -> {
@@ -469,7 +474,7 @@ fun AfrinaRootShell(
                                                 onDismissFeedback = videoStudioViewModel::dismissFeedback,
                                             )
                                         }
-                                        2 -> {
+                                        else -> {
                                             ImageStudioScreen(
                                                 uiState = imageStudioState,
                                                 onPromptChange = imageStudioViewModel::updatePrompt,
@@ -493,34 +498,12 @@ fun AfrinaRootShell(
                                                 onDismissFeedback = imageStudioViewModel::dismissFeedback,
                                             )
                                         }
-                                        else -> {
-                                            CloudVideoStudioScreen(
-                                                uiState = cloudVideoStudioState,
-                                                onPromptChange = cloudVideoStudioViewModel::updatePrompt,
-                                                onMotionChange = cloudVideoStudioViewModel::updateMotionGuidance,
-                                                onStyleChange = cloudVideoStudioViewModel::updateStyleGuidance,
-                                                onReferenceImagePicked = cloudVideoStudioViewModel::setReferenceImageUri,
-                                                onSelectPersona = cloudVideoStudioViewModel::selectPersona,
-                                                onSelectModel = cloudVideoStudioViewModel::selectModel,
-                                                onSelectAspectRatio = cloudVideoStudioViewModel::selectAspectRatio,
-                                                onSelectDurationSeconds = cloudVideoStudioViewModel::selectDurationSeconds,
-                                                onSelectResolution = cloudVideoStudioViewModel::selectResolution,
-                                                onSelectClassification = cloudVideoStudioViewModel::selectDataClassification,
-                                                onSensitiveConsentChange = cloudVideoStudioViewModel::setSensitiveDataAuthorized,
-                                                onSubmitClick = cloudVideoStudioViewModel::submitCloudVideoRequest,
-                                                onApproveAndExecuteJob = cloudVideoStudioViewModel::approveAndExecuteJob,
-                                                onRejectJobBudget = cloudVideoStudioViewModel::rejectJobBudget,
-                                                onCancelJob = cloudVideoStudioViewModel::cancelJob,
-                                                onDeleteJob = cloudVideoStudioViewModel::deleteJob,
-                                                onSaveVideoToUri = cloudVideoStudioViewModel::copyVideoToUri,
-                                                onDismissFeedback = cloudVideoStudioViewModel::dismissFeedback,
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
                         composable(AfrinaDestination.Pipelines.route) {
+                            androidx.activity.compose.BackHandler { navController.popBackStack() }
                             PipelinesScreen(
                                 uiState = pipelinesState,
                                 onSimulateBuild = pipelinesViewModel::simulateBuild,
@@ -543,6 +526,32 @@ fun AfrinaRootShell(
                                 onSaveBackendUrl = settingsViewModel::saveBackendUrl,
                                 onClearBackendUrl = settingsViewModel::clearBackendUrl,
                                 onTestBackendConnection = { settingsViewModel.testBackendConnection() },
+                                onRegisterExternalApp = settingsViewModel::registerExternalClientApp,
+                                onDismissIssuedExternalKey = settingsViewModel::dismissIssuedExternalKey,
+                            )
+                        }
+                        composable("cloud_video") {
+                            CloudVideoStudioScreen(
+                                uiState = cloudVideoStudioState,
+                                onPromptChange = cloudVideoStudioViewModel::updatePrompt,
+                                onMotionChange = cloudVideoStudioViewModel::updateMotionGuidance,
+                                onStyleChange = cloudVideoStudioViewModel::updateStyleGuidance,
+                                onReferenceImagePicked = cloudVideoStudioViewModel::setReferenceImageUri,
+                                onSelectPersona = cloudVideoStudioViewModel::selectPersona,
+                                onSelectModel = cloudVideoStudioViewModel::selectModel,
+                                onSelectAspectRatio = cloudVideoStudioViewModel::selectAspectRatio,
+                                onSelectDurationSeconds = cloudVideoStudioViewModel::selectDurationSeconds,
+                                onSelectResolution = cloudVideoStudioViewModel::selectResolution,
+                                onSelectClassification = cloudVideoStudioViewModel::selectDataClassification,
+                                onSensitiveConsentChange = cloudVideoStudioViewModel::setSensitiveDataAuthorized,
+                                onSubmitClick = cloudVideoStudioViewModel::submitCloudVideoRequest,
+                                onApproveAndExecuteJob = cloudVideoStudioViewModel::approveAndExecuteJob,
+                                onRejectJobBudget = cloudVideoStudioViewModel::rejectJobBudget,
+                                onCancelJob = cloudVideoStudioViewModel::cancelJob,
+                                onDeleteJob = cloudVideoStudioViewModel::deleteJob,
+                                onSaveVideoToUri = cloudVideoStudioViewModel::copyVideoToUri,
+                                onDismissFeedback = cloudVideoStudioViewModel::dismissFeedback,
+                                onBack = { navController.popBackStack() },
                             )
                         }
                         composable("avatar_3d") {
@@ -553,12 +562,55 @@ fun AfrinaRootShell(
                             Afrina3DStudioScreen(
                                 engine = resolvedEngine,
                                 onBack = { navController.popBackStack() },
+                                onGeneratePosterPrompt = { posterPrompt ->
+                                    imageStudioViewModel.updatePrompt(posterPrompt)
+                                    studioTabIndex = 2
+                                    navController.popBackStack()
+                                    navigateTo(AfrinaDestination.VideoStudio)
+                                },
+                                onSendDirectorPlanToFactory = { brand, script ->
+                                    val st = resolvedEngine.getState(com.example.afrina.core.model.AfrinaPersona.NAFAS)
+                                    socialAndFactoryViewModel.spawnCustomAvatarAndAdCampaign(
+                                        brandOrApp = brand,
+                                        basePersona = st?.persona ?: com.example.afrina.core.model.AfrinaPersona.NAFAS,
+                                        skinToneSummary = st?.skinTone?.labelFa ?: "گندمی گرم",
+                                        eyeLensSummary = st?.eyeLensColor?.labelFa ?: "قهوه‌ای طبیعی",
+                                        hairSummary = "${st?.hairStyle?.labelFa ?: ""} (${st?.hairColor?.labelFa ?: ""})",
+                                        wardrobeAndAccessoriesSummary = st?.currentOutfit?.nameFa ?: "رسمی",
+                                        directedAdScenario = script,
+                                    )
+                                },
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showCapabilitiesMenu) {
+        CapabilitiesMenuSheet(
+            isFa = isFa,
+            onOpenCloudVideo = {
+                showCapabilitiesMenu = false
+                navController.navigate("cloud_video")
+            },
+            onOpenSocialHub = {
+                showCapabilitiesMenu = false
+                socialAndFactoryViewModel.selectTab(2)
+                studioTabIndex = 0
+                navigateTo(AfrinaDestination.VideoStudio)
+            },
+            onOpenPipelines = {
+                showCapabilitiesMenu = false
+                navigateTo(AfrinaDestination.Pipelines)
+            },
+            onOpenAvatar3D = {
+                showCapabilitiesMenu = false
+                navController.navigate("avatar_3d")
+            },
+            onDismiss = { showCapabilitiesMenu = false },
+        )
     }
 
     if (showNotifications) {
@@ -644,6 +696,235 @@ private fun NotificationsSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CapabilitiesMenuSheet(
+    isFa: Boolean,
+    onOpenCloudVideo: () -> Unit,
+    onOpenSocialHub: () -> Unit,
+    onOpenPipelines: () -> Unit,
+    onOpenAvatar3D: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedFutureNote by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.large,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Text(
+                    text = if (isFa) "منوی ابزارهای ویژه، در حال تکمیل و برنامه‌های آینده" else "Studio Tools, In-Progress & Future Menu",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            // 1. Live 3D Avatar Styling Studio (Executable OpenGL ES)
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAvatar3D)
+                        .testTag("menu_avatar_3d_item"),
+                    highlightColor = AfrinaPalette.SageHealthy,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.FaceRetouchingNatural, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isFa) "استودیوی ۳بعدی ظاهر نفس و کارگردانی تبلیغ" else "Nafas 3D Appearance & Ad Directing",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        StatusPill(label = if (isFa) "قابل اجرا" else "Ready", color = AfrinaPalette.SageHealthy)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isFa) {
+                            "تغییر رنگ پوست هم‌خوان با لباس، لنز چشم، مدل و رنگ مو، تاج، نقاب، عینک آفتابی، تاتو موقت و تولید سناریو و آواتار سفارشی."
+                        } else {
+                            "Customize skin tone matching outfit, eye lenses, hair style/color, crown, veil, sunglasses, tattoos & ad scripts."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // 2. در حال کار و تکمیل
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isFa) "در حال کار و تکمیل" else "Work in Progress",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    StatusPill(
+                        label = if (isFa) "در حال کار و تکمیل" else "In Progress",
+                        color = AfrinaPalette.OchreWarning,
+                    )
+                }
+            }
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenCloudVideo)
+                        .testTag("menu_cloud_video_item"),
+                    highlightColor = AfrinaPalette.OchreWarning,
+                ) {
+                    Text(
+                        text = if (isFa) "استودیوی ویدیوی ابری (Veo 2 / 3)" else "Cloud Video Studio (Veo)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isFa) "نیازمند تکمیل درگاه OAuth2 و تایید بودجه یا اتصال سرور GPU شخصی ۲۴ گیگابایتی." else "Requires OAuth2 gateway + budget approval or 24GB GPU backend.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSocialHub)
+                        .testTag("menu_social_hub_item"),
+                    highlightColor = AfrinaPalette.OchreWarning,
+                ) {
+                    Text(
+                        text = if (isFa) "انتشار خودکار سوشال هاب (اینستاگرام و یوتیوب)" else "Social Hub Auto-Publishing (IG / YouTube)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isFa) "صف پیش‌نویس آماده است؛ اتصال رسمی انتشار خودکار به Meta Graph و YouTube در حال تکمیل." else "Staging queue works; official Meta Graph & YouTube OAuth publishing is in progress.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenPipelines)
+                        .testTag("menu_pipelines_item"),
+                    highlightColor = AfrinaPalette.OchreWarning,
+                ) {
+                    Text(
+                        text = if (isFa) "پایپ‌لاین ساخت و استقرار خودکار (CI/CD)" else "Automated Build & Deploy Pipelines",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isFa) "شبیه‌ساز پایپ‌لاین آماده است؛ اجرای مستقیم ساخت APK در گیت‌هاب اکشنز نیازمند توکن PAT است." else "Pipeline preview ready; direct APK workflow triggers require GitHub PAT.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // 3. برنامه‌های آینده
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isFa) "برنامه‌های آینده" else "Future Plans",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    StatusPill(
+                        label = if (isFa) "برنامه‌های آینده" else "Future Plans",
+                        color = AfrinaPalette.BronzeSimulated,
+                    )
+                }
+            }
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            selectedFutureNote = if (isFa) {
+                                "تماس تصویری زنده با لب‌سینک ریل‌تایم و پرو مجازی لباس از گالری روی عکس واقعی نیازمند سرور استریم GPU ۲۴ گیگابایتی (LivePortrait + IDM-VTON / WebRTC) است که در فاز بعدی روی VPS اختصاصی فعال می‌شود. هم‌اکنون می‌توانید ظاهر ۳بعدی نفس را تغییر داده و پرامپت پوستر آن را بسازید."
+                            } else {
+                                "Live video call & real-time gallery garment neural try-on require a dedicated 24GB GPU streaming server (LivePortrait + IDM-VTON)."
+                            }
+                        },
+                    highlightColor = AfrinaPalette.BronzeSimulated,
+                ) {
+                    Text(
+                        text = if (isFa) "تماس تصویری زنده با نفس و پرو لباس از گالری" else "Live Video Call & Gallery Garment Try-On",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isFa) "نیازمند سرور GPU ۲۴ گیگابایتی و وب‌سوکت استریم تصویر زنده." else "Planned for dedicated 24GB GPU streaming server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            selectedFutureNote = if (isFa) {
+                                "اتصال خودکار پلتفرم‌های داخلی آپارات، بله و روبیکا در فاز آینده پس از صدور API رسمی پنل‌های مربوطه اضافه خواهد شد. در حال حاضر تلگرام به‌طور کامل در سرور بک‌اند پشتیبانی می‌شود."
+                            } else {
+                                "Aparat, Bale, and Rubika automation are planned for future release. Telegram storefront is active in :backend."
+                            }
+                        },
+                    highlightColor = AfrinaPalette.BronzeSimulated,
+                ) {
+                    Text(
+                        text = if (isFa) "اتصال خودکار آپارات، بله و روبیکا" else "Aparat, Bale & Rubika Auto-Publish",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = if (isFa) "در لیست توسعه آینده پس از تکمیل درگاه‌های بین‌المللی." else "Scheduled in upcoming roadmap phase.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            selectedFutureNote?.let { note ->
+                item {
+                    AfrinaSurfaceCard(highlightColor = AfrinaPalette.BronzeSimulated) {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }

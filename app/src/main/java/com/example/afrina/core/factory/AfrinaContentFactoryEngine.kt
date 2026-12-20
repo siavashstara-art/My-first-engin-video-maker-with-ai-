@@ -144,6 +144,7 @@ class AfrinaContentFactoryEngine(
             AssetSourceKind.WIKIMEDIA_COMMONS -> discoveryClient.searchWikimediaCommons(targetTenantId, query)
             AssetSourceKind.INTERNET_ARCHIVE -> discoveryClient.searchInternetArchive(targetTenantId, query)
             AssetSourceKind.PIXABAY -> discoveryClient.searchPixabay(targetTenantId, query)
+            AssetSourceKind.YOUTUBE_AUDIO_LIBRARY -> discoveryClient.searchYoutubeCreativeCommons(targetTenantId, query)
             else -> MediaDiscoveryBatchResult(
                 source = source,
                 assets = emptyList(),
@@ -704,24 +705,92 @@ class AfrinaContentFactoryEngine(
         localImageUriStrings: List<String> = emptyList(),
         publishingMode: PublishingMode = PublishingMode.DRAFT,
     ): Result<ContentFactoryJob> {
-        val prompt = "ترجمه و دوبله فارسی: ${englishSourceText.take(120)}"
-        val jobRes = createFromVoiceOrTextCommand(
+        val deliverable = explicitDeliverableType ?: ContentDeliverableType.REEL
+        val platform = explicitPlatform ?: deliverable.defaultPlatform
+        val decision = uaps.authorize(
             actor = actor,
-            targetTenantId = targetTenantId,
-            rawCommand = prompt,
-            explicitDeliverableType = explicitDeliverableType,
-            explicitPlatform = explicitPlatform,
-            explicitProductionMode = ProductionMode.LICENSED_MEDIA_REMIX,
-            selectedAssetIds = selectedAssetIds,
-            localImageUriStrings = localImageUriStrings,
-            publishingMode = publishingMode,
-            commercialPublishingRequested = true,
-            isVoiceInput = false,
-            renderLocalMp4IfImagesPresent = true,
+            request = UapsAuthorizationRequest(
+                targetTenantId = targetTenantId,
+                platform = platform.name,
+                resource = "youtube_cc_translate_dub",
+                operation = "remix_translate_dub",
+                requiredScope = UapsScopes.FACTORY_CREATE,
+            ),
         )
-        if (jobRes.isFailure) return jobRes
-        val job = jobRes.getOrThrow()
-        return synthesizeStudioDubbing(actor, job.jobId)
+        if (decision !is UapsPermissionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? UapsPermissionDecision.Denied)?.reasonFa ?: "مجوز ریمیکس و ترجمه صادر نشد."))
+        }
+
+        val resolvedAssets = selectedAssetIds.mapNotNull { getAssetInternal(it) }.filter { it.ownerTenantId == targetTenantId }
+        val now = clockEpochMs()
+        val jobId = "fac-${UUID.randomUUID().toString().take(8)}"
+        val attributionManifest = CopyrightAndRightsIntelligence.buildAttributionManifest(
+            productionId = jobId,
+            productionTitle = englishSourceText.trim().take(48).ifBlank { "ریمیکس محتوای مجاز" },
+            assets = resolvedAssets,
+            nowEpochMs = now,
+        )
+
+        val (scriptPlan, origin) = director.translateAndDubEnglishTranscript(
+            englishSourceTranscript = englishSourceText,
+            deliverableType = deliverable,
+            targetPlatform = platform,
+            authorizedAssets = resolvedAssets,
+            attributionManifest = attributionManifest,
+        )
+        val localization = SubtitleAndLocalizationFormatter.buildSubtitlesAndLocalization(
+            scriptPlan = scriptPlan,
+            sourceTranscript = englishSourceText,
+            sourceLanguageCode = "en",
+        )
+        val audioMix = director.buildAudioMixSummary(resolvedAssets)
+        val commercial = CopyrightAndRightsIntelligence.evaluateCommercialAndMonetization(
+            topic = scriptPlan.originalTitle,
+            assets = resolvedAssets,
+            hasOriginalNarrationAndScript = true,
+            hasSubstantialEditingTransformation = true,
+            platform = platform,
+            estimatedProductionCostUsd = 0.0,
+            analyticsAvailable = false,
+        )
+
+        var job = ContentFactoryJob(
+            jobId = jobId,
+            ownerTenantId = targetTenantId,
+            title = scriptPlan.originalTitle,
+            userPrompt = englishSourceText,
+            targetPlatform = platform,
+            deliverableType = deliverable,
+            productionMode = ProductionMode.LICENSED_MEDIA_REMIX,
+            publishingMode = publishingMode,
+            currentStage = FactoryPipelineStage.LOCALIZATION_AND_DUBBING,
+            status = FactoryJobStatus.COMPLETED,
+            scriptGenerationOrigin = origin,
+            selectedAssetIds = resolvedAssets.map { it.assetId },
+            scriptPlan = scriptPlan,
+            localization = localization,
+            audioMixSummary = audioMix,
+            attributionManifest = attributionManifest,
+            commercialAnalysis = commercial,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        persistJob(job)
+
+        if (context != null) {
+            val dubRes = synthesizeStudioDubbing(actor, job.jobId)
+            if (dubRes.isSuccess) {
+                job = dubRes.getOrThrow()
+            }
+        }
+        val imageUris = localImageUriStrings.distinct()
+        if (videoCompositionRepository != null && (imageUris.isNotEmpty() || context != null)) {
+            val exportRes = exportJobToLocalMp4(actor, job.jobId, imageUris)
+            if (exportRes.isSuccess) {
+                job = exportRes.getOrThrow()
+            }
+        }
+        return Result.success(job)
     }
 
     suspend fun attachCreatorVocalRecording(

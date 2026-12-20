@@ -162,6 +162,15 @@ data class VideoOutputMetadata(
     val audioMimeType: String?,
     val audioStatus: AudioMuxStatus,
     val verifiedAtEpochMs: Long,
+    val expectedDurationMs: Long? = null,
+    val durationDeltaMs: Long? = null,
+    val containerFps: Float? = null,
+    val measuredFps: Float? = null,
+    val audioSampleRate: Int? = null,
+    val audioChannelCount: Int? = null,
+    val audioRmsDbfs: Float? = null,
+    val silenceDetected: Boolean? = null,
+    val audioVerificationStatus: String = "NOT_REQUESTED", // VERIFIED_AUDIBLE, SILENCE_DETECTED, DECODER_UNAVAILABLE, UNVERIFIED, NOT_REQUESTED
 )
 
 data class VideoQualityChecks(
@@ -173,6 +182,9 @@ data class VideoQualityChecks(
     val audioStreamPresent: Boolean = false,
     val dimensionsMatch: Boolean = false,
     val durationValid: Boolean = false,
+    val durationTolerancePass: Boolean = false,
+    val fpsTolerancePass: Boolean = false,
+    val audioAudiblePass: Boolean = false,
     val samplePayloadPresent: Boolean = false,
     val frameDecodable: Boolean = false,
 )
@@ -182,13 +194,28 @@ data class VideoQualityReport(
     val filePath: String,
     val fileSizeBytes: Long,
     val durationMs: Long,
+    val expectedDurationMs: Long? = null,
+    val durationDeltaMs: Long? = null,
+    val durationPass: Boolean = false,
     val width: Int,
     val height: Int,
     val videoMimeType: String,
     val audioMimeType: String?,
+    val containerFps: Float? = null,
+    val measuredFps: Float? = null,
+    val fpsTolerancePass: Boolean = false,
+    val audioTrackPresent: Boolean = false,
+    val audioSampleRate: Int? = null,
+    val audioChannelCount: Int? = null,
+    val audioRmsDbfs: Float? = null,
+    val silenceDetected: Boolean? = null,
+    val audioAudiblePass: Boolean = false,
+    val audioVerificationStatus: String = "NOT_REQUESTED",
     val checks: VideoQualityChecks,
     val status: String,
+    val overallQualityPass: Boolean = (status == "PASSED"),
     val failureReason: String? = null,
+    val failureReasons: List<String> = if (failureReason != null) listOf(failureReason) else emptyList(),
     val verifiedAtEpochMs: Long,
 ) {
     fun toJson(): String = buildString {
@@ -196,11 +223,24 @@ data class VideoQualityReport(
         append("  \"reportId\": \"").append(reportId).append("\",\n")
         append("  \"filePath\": \"").append(filePath.replace("\\", "\\\\")).append("\",\n")
         append("  \"fileSizeBytes\": ").append(fileSizeBytes).append(",\n")
-        append("  \"durationMs\": ").append(durationMs).append(",\n")
+        append("  \"actualDurationMs\": ").append(durationMs).append(",\n")
+        append("  \"expectedDurationMs\": ").append(expectedDurationMs ?: "null").append(",\n")
+        append("  \"durationDeltaMs\": ").append(durationDeltaMs ?: "null").append(",\n")
+        append("  \"durationPass\": ").append(durationPass).append(",\n")
         append("  \"width\": ").append(width).append(",\n")
         append("  \"height\": ").append(height).append(",\n")
         append("  \"videoMimeType\": \"").append(videoMimeType).append("\",\n")
         append("  \"audioMimeType\": ").append(if (audioMimeType != null) "\"$audioMimeType\"" else "null").append(",\n")
+        append("  \"containerFps\": ").append(containerFps ?: "null").append(",\n")
+        append("  \"measuredFps\": ").append(measuredFps ?: "null").append(",\n")
+        append("  \"fpsTolerancePass\": ").append(fpsTolerancePass).append(",\n")
+        append("  \"audioTrackPresent\": ").append(audioTrackPresent).append(",\n")
+        append("  \"audioSampleRate\": ").append(audioSampleRate ?: "null").append(",\n")
+        append("  \"audioChannelCount\": ").append(audioChannelCount ?: "null").append(",\n")
+        append("  \"audioRmsDbfs\": ").append(audioRmsDbfs ?: "null").append(",\n")
+        append("  \"silenceDetected\": ").append(silenceDetected ?: "null").append(",\n")
+        append("  \"audioAudiblePass\": ").append(audioAudiblePass).append(",\n")
+        append("  \"audioVerificationStatus\": \"").append(audioVerificationStatus).append("\",\n")
         append("  \"checks\": {\n")
         append("    \"fileExists\": ").append(checks.fileExists).append(",\n")
         append("    \"validExtension\": ").append(checks.validExtension).append(",\n")
@@ -210,11 +250,16 @@ data class VideoQualityReport(
         append("    \"audioStreamPresent\": ").append(checks.audioStreamPresent).append(",\n")
         append("    \"dimensionsMatch\": ").append(checks.dimensionsMatch).append(",\n")
         append("    \"durationValid\": ").append(checks.durationValid).append(",\n")
+        append("    \"durationTolerancePass\": ").append(checks.durationTolerancePass).append(",\n")
+        append("    \"fpsTolerancePass\": ").append(checks.fpsTolerancePass).append(",\n")
+        append("    \"audioAudiblePass\": ").append(checks.audioAudiblePass).append(",\n")
         append("    \"samplePayloadPresent\": ").append(checks.samplePayloadPresent).append(",\n")
         append("    \"frameDecodable\": ").append(checks.frameDecodable).append("\n")
         append("  },\n")
         append("  \"status\": \"").append(status).append("\",\n")
+        append("  \"overallQualityPass\": ").append(overallQualityPass).append(",\n")
         append("  \"failureReason\": ").append(if (failureReason != null) "\"${failureReason.replace("\"", "\\\"")}\"" else "null").append(",\n")
+        append("  \"failureReasons\": [").append(failureReasons.joinToString(", ") { "\"${it.replace("\"", "\\\"")}\"" }).append("],\n")
         append("  \"verifiedAtEpochMs\": ").append(verifiedAtEpochMs).append("\n")
         append("}")
     }

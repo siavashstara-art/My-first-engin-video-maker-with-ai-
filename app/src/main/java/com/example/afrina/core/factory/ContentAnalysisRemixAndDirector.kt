@@ -623,6 +623,130 @@ class ContentAnalysisRemixAndDirector(
         return storyboard to origin
     }
 
+    suspend fun translateAndDubEnglishTranscript(
+        englishSourceTranscript: String,
+        deliverableType: ContentDeliverableType,
+        targetPlatform: SocialPlatform,
+        authorizedAssets: List<LicensedMediaAssetRecord>,
+        attributionManifest: AttributionManifest?,
+    ): Pair<OriginalScriptAndStoryboard, String> {
+        val cleanSource = englishSourceTranscript.trim().ifBlank { "Educational copyright-free creative remix" }
+        val targetSeconds = deliverableType.defaultDurationSeconds
+        val geminiJson = firebasePlanner.tryTranslateAndDubScriptJson(
+            sourceEnglishTranscript = cleanSource,
+            deliverableType = deliverableType,
+            targetPlatform = targetPlatform,
+            targetDurationSeconds = targetSeconds,
+        )
+
+        val fallbackSentences = cleanSource
+            .split(Regex("[.!?\\n]+"))
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+            .take(5)
+            .ifEmpty { listOf(cleanSource.take(120)) }
+
+        val origin: String
+        val title: String
+        val concept: String
+        val cta: String
+        val scenesFa: List<String>
+        val hashtags: List<String>
+
+        if (geminiJson != null) {
+            origin = "FIREBASE_AI_TRANSLATION_DUB"
+            title = geminiJson.optString("title").ifBlank { "ریمیکس و دوبله فارسی: ${cleanSource.take(42)}" }
+            concept = geminiJson.optString("hookFa").ifBlank { "برگردان و بازآفرینی فارسی با حفظ مجوز CC" }
+            cta = geminiJson.optString("ctaFa").ifBlank { "برای نسخه‌های بیشتر کانال را دنبال کنید!" }
+            val jsonArr = geminiJson.optJSONArray("sceneNarrations")
+            val parsed = mutableListOf<String>()
+            if (jsonArr != null) {
+                for (i in 0 until jsonArr.length()) {
+                    jsonArr.optString(i).takeIf { it.isNotBlank() }?.let { parsed += it }
+                }
+            }
+            scenesFa = parsed.ifEmpty { fallbackSentences.mapIndexed { idx, s -> "بخش ${idx + 1}: $s" } }
+            val hashArr = geminiJson.optJSONArray("hashtags")
+            val parsedHashes = mutableListOf<String>()
+            if (hashArr != null) {
+                for (i in 0 until hashArr.length()) {
+                    hashArr.optString(i).takeIf { it.isNotBlank() }?.let { parsedHashes += it.removePrefix("#") }
+                }
+            }
+            hashtags = parsedHashes.ifEmpty { listOf("ترجمه_فارسی", "ویدیو_بدون_کپی_رایت", "آفرینا") }
+        } else {
+            origin = "LOCAL_STRUCTURED_LOCALIZATION"
+            title = "ریمیکس فارسی محتوای مجاز: ${fallbackSentences.first().take(40)}"
+            concept = "ترجمه و اقتباس ساختاریافته (برای ترجمه هوشمند کامل، Firebase AI را متصل کنید)"
+            cta = "محتوای بازآفرینی‌شده با رعایت کامل منبع اصلی • ذخیره و ارسال"
+            scenesFa = fallbackSentences.mapIndexed { idx, line ->
+                "بخش ${idx + 1} (زیرنویس و گویندگی فارسی): $line"
+            }
+            hashtags = listOf("زیرنویس_فارسی", "محتوای_مجاز", "ریمیکس_آفرینا")
+        }
+
+        val perSceneMs = ((targetSeconds * 1_000L) / scenesFa.size.coerceAtLeast(1))
+            .coerceIn(
+                com.example.afrina.core.video.VideoExportLimits.MIN_IMAGE_DURATION_MS,
+                com.example.afrina.core.video.VideoExportLimits.MAX_IMAGE_DURATION_MS,
+            )
+
+        val sceneSpecs = scenesFa.mapIndexed { idx, lineFa ->
+            val asset = authorizedAssets.getOrNull(idx % authorizedAssets.size.coerceAtLeast(1))
+            SceneSegmentSpec(
+                sceneIndex = idx + 1,
+                sceneTitle = if (idx == 0) "مقدمه و قلاب فارسی" else "سکانس ترجمه‌شده ${idx + 1}",
+                narrationLineFa = lineFa,
+                visualDirection = "کلیپ یا اسلاید ریمیکس ${idx + 1} + زیرنویس RTL",
+                soundDirection = "نریشن فارسی (۰.۹۵) + موسیقی مجاز بدون کپی‌رایت (۰.۲۵)",
+                durationMs = perSceneMs,
+                sourceAssetId = asset?.assetId,
+                sourceClipStartMs = 0L,
+                sourceClipEndMs = perSceneMs,
+                requiresAiGeneration = asset == null,
+            )
+        }
+
+        val creditsLine = attributionManifest?.formattedCreditsBlock
+            ?.takeIf { attributionManifest.entries.any { e -> e.requiredAttributionLine != null } }
+        val captionBody = buildString {
+            append(concept)
+            append("\n")
+            append(cta)
+            if (!creditsLine.isNullOrBlank()) {
+                append("\n\n")
+                append(creditsLine)
+            }
+        }
+        val adaptations = mapOf(
+            targetPlatform to PlatformAdaptationSpec(
+                platform = targetPlatform,
+                formatLabel = "${deliverableType.formatLabel} • Persian Dub & Subtitles",
+                recommendedOrientation = deliverableType.orientation,
+                maxDurationSeconds = targetSeconds,
+                title = title.take(95),
+                captionOrDescription = captionBody,
+                hashtags = hashtags,
+                includesRequiredCredits = !creditsLine.isNullOrBlank(),
+            ),
+        )
+
+        val storyboard = OriginalScriptAndStoryboard(
+            originalTitle = title,
+            contentConcept = concept,
+            centralMessage = scenesFa.joinToString(" • "),
+            targetAudience = "مخاطبان فارسی‌زبان (${targetPlatform.displayNameFa})",
+            fullScriptFa = sceneSpecs.joinToString("\n") { "${it.sceneTitle}: ${it.narrationLineFa}" },
+            narrationFa = sceneSpecs.joinToString(" ") { it.narrationLineFa },
+            musicAndSoundDirection = "میکس صدای گوینده فارسی و موسیقی بدون کپی‌رایت با فید نرم",
+            callToActionFa = cta,
+            scenes = sceneSpecs,
+            platformAdaptations = adaptations,
+            revisionCount = 0,
+        )
+        return storyboard to origin
+    }
+
     fun reviseScript(
         existing: OriginalScriptAndStoryboard,
         revisionInstruction: String,

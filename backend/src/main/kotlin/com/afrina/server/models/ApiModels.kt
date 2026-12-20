@@ -301,6 +301,8 @@ data class CreateImageGenerationRequest(
     val aspectRatio: String = "1:1",
     val resolution: String = "1K",
     val modelId: String = "gemini-nano-banana-2.1",
+    val referenceImageBase64OrUrl: String? = null,
+    val transformationMode: String = "STANDARD", // STANDARD, FACE_AGING, VIRTUAL_TRY_ON, POSTER
     val dataClassification: DataClassification = DataClassification.PUBLIC_OR_SYNTHETIC,
     val requestedContentRating: ContentRating = ContentRating.RATING_12_PLUS,
     val explicitSensitiveDataAuthorized: Boolean = false,
@@ -616,4 +618,23 @@ data class EditionPolicyEvaluationResponse(
     val maxAllowedContentRating: ContentRating,
     val ruleCode: String,
     val reason: String,
+)
+
+@Serializable
+data class ExternalApiEndpointSpec(
+    val method: String,
+    val path: String,
+    val capability: String,
+    val description: String,
+)
+
+@Serializable
+data class ExternalIntegrationCatalogResponse(
+    val appId: String,
+    val tenantId: String,
+    val editionTier: EditionTier,
+    val authHeaders: List<String>,
+    val allowedCapabilities: List<CapabilityType>,
+    val endpoints: List<ExternalApiEndpointSpec>,
+    val exampleCurl: String,
 )

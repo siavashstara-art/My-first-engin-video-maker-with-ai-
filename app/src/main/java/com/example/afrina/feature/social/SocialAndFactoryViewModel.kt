@@ -329,10 +329,39 @@ class SocialAndFactoryViewModel(
             processingFlow.value = false
             res.onSuccess { batch ->
                 discoveryResultFlow.value = batch
-                feedbackFlow.value = "${batch.assets.size} دارایی رسانه‌ای از منبع یافت شد."
+                feedbackFlow.value = batch.statusNoteFa.ifBlank { "${batch.assets.size} دارایی رسانه‌ای از منبع یافت شد." }
             }.onFailure { err ->
                 feedbackFlow.value = err.message ?: "خطا در جستجوی رسانه"
             }
+        }
+    }
+
+    fun translateAndDubEnglishSource(
+        englishSourceText: String,
+        selectedAssetId: String? = null,
+    ) {
+        if (englishSourceText.isBlank()) return
+        viewModelScope.launch {
+            processingFlow.value = true
+            feedbackFlow.value = null
+            val actor = uaps.currentFounderActor()
+            val res = contentFactoryEngine.translateAndDubEnglishContent(
+                actor = actor,
+                targetTenantId = "founder-primary",
+                englishSourceText = englishSourceText,
+                explicitDeliverableType = deliverableFlow.value,
+                explicitPlatform = platformFlow.value,
+                selectedAssetIds = listOfNotNull(selectedAssetId),
+                localImageUriStrings = photoUrisFlow.value,
+                publishingMode = publishingModeFlow.value,
+            )
+            processingFlow.value = false
+            feedbackFlow.value = res.fold(
+                onSuccess = { job ->
+                    "ریمیکس و ترجمه/زیرنویس فارسی «${job.title}» (${job.scriptGenerationOrigin}) با فایل صوتی و زیرنویس SRT آماده شد."
+                },
+                onFailure = { err -> err.message ?: "خطا در ترجمه و ریمیکس محتوا" },
+            )
         }
     }
 
@@ -520,6 +549,46 @@ class SocialAndFactoryViewModel(
             lastSpecialistResponseFlow.value = resp
             processingFlow.value = false
             feedbackFlow.value = "پاسخ نفس در حوزه ${domain.titleFa} [${resp.providerUsed}] آماده شد."
+        }
+    }
+
+    fun spawnCustomAvatarAndAdCampaign(
+        brandOrApp: String,
+        basePersona: com.example.afrina.core.model.AfrinaPersona,
+        skinToneSummary: String,
+        eyeLensSummary: String,
+        hairSummary: String,
+        wardrobeAndAccessoriesSummary: String,
+        directedAdScenario: String,
+    ) {
+        viewModelScope.launch {
+            val res = nafasAiFactoryEngine.createCustomAvatarAndAdBlueprint(
+                actorEditionTier = com.example.afrina.core.persona.AfrinaEditionTier.FOUNDER_MASTER,
+                actorTenantId = "tenant:master_owner",
+                targetBrandOrApp = brandOrApp,
+                avatarDisplayName = "آواتار اختصاصی $brandOrApp",
+                basePersona = basePersona,
+                skinToneSummary = skinToneSummary,
+                eyeLensSummary = eyeLensSummary,
+                hairSummary = hairSummary,
+                wardrobeAndAccessoriesSummary = wardrobeAndAccessoriesSummary,
+                directedAdScenario = directedAdScenario,
+            )
+            res.fold(
+                onSuccess = { bp ->
+                    contentFactoryEngine.createJobFromVoiceOrTextCommand(
+                        actor = uaps.currentFounderActor(),
+                        commandText = "تولید تبلیغ و ریلز فروش برای ${bp.targetBrandOrApp} با آواتار ${bp.avatarDisplayName}:\n${bp.directedAdScenario}",
+                        deliverableType = ContentDeliverableType.PROMO_VIDEO,
+                        productionMode = ProductionMode.MIXED_EDIT,
+                        fromVoice = false,
+                    )
+                    feedbackFlow.value = "آواتار ${bp.avatarDisplayName} (${bp.blueprintId}) و سناریوی کارگردانی تبلیغ آن با موفقیت در کارخانه محتوا ثبت شد."
+                },
+                onFailure = { err ->
+                    feedbackFlow.value = err.message ?: "خطا در ساخت آواتار و سناریوی تبلیغ"
+                },
+            )
         }
     }
 }

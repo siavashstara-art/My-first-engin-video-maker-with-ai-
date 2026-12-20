@@ -1,6 +1,7 @@
 package com.example.afrina.feature.avatar3d
 
 import android.opengl.GLSurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,8 @@ import com.example.afrina.core.avatar.AvatarRepresentationKind
 import com.example.afrina.core.avatar3d.Avatar3DGLRenderer
 import com.example.afrina.core.avatar3d.GlbModelLoader
 import com.example.afrina.core.avatar3d.LoadedGlbModel
+import com.example.afrina.core.designsystem.AfrinaPalette
+import com.example.afrina.core.designsystem.StatusPill
 import com.example.afrina.core.i18n.LocalAppLanguage
 import com.example.afrina.core.model.AfrinaPersona
 import com.example.afrina.core.model.AppLanguage
@@ -69,7 +72,10 @@ import com.example.afrina.core.model.AppLanguage
 fun Afrina3DStudioScreen(
     engine: AvatarCustomizationEngine,
     onBack: () -> Unit,
+    onGeneratePosterPrompt: (String) -> Unit = {},
+    onSendDirectorPlanToFactory: (String, String) -> Unit = { _, _ -> },
 ) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
@@ -243,21 +249,26 @@ fun Afrina3DStudioScreen(
                         .testTag("avatar_gl_surface_view"),
                 )
 
-                // Telemetry Badge
+                // Telemetry Badge + Status
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        StatusPill(
+                            label = if (isFa) "۳بعدی زنده • تماس تصویری: برنامه‌های آینده" else "Live 3D • Video Call: Future Phase",
+                            color = AfrinaPalette.BronzeSimulated,
+                        )
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "${currentState.persona.name} • ${currentState.bodyProportions.buildType} (${currentState.bodyProportions.heightCm}cm)",
+                            text = "${currentState.persona.name} • ${currentState.skinTone.labelFa} • لنز ${currentState.eyeLensColor.labelFa}",
                             style = MaterialTheme.typography.labelMedium,
                         )
                         Text(
-                            text = "${currentState.currentOutfit.nameEn} • ${currentState.activeEnvironment.labelEn}",
+                            text = "${currentState.currentOutfit.nameFa} • ${currentState.activeEnvironment.labelFa}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
@@ -359,6 +370,8 @@ fun Afrina3DStudioScreen(
                     presets = presets,
                     isFa = isFa,
                     onRefreshPresets = { presetsRefreshTick++ },
+                    onGeneratePosterPrompt = onGeneratePosterPrompt,
+                    onSendDirectorPlanToFactory = onSendDirectorPlanToFactory,
                 )
             }
         }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SmartToy
@@ -181,34 +182,9 @@ fun DashboardScreen(
             }
         }
 
-        // 3.5 Real-Time 3D Avatar Studio (Nafas + Ava + Radin)
+        // 3.5 Practical Step-by-Step Guide (Executable Capabilities Only)
         item {
-            AfrinaSurfaceCard(
-                modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .clickable(onClick = onNavigateAvatar3D)
-                    .testTag("avatar_3d_card"),
-                highlightColor = AfrinaPalette.BronzeSimulated,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("AFRINA Real-Time 3D Avatar Studio", style = MaterialTheme.typography.titleMedium)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Interactive 3D rendering engine for Nafas, Ava, and Radin with real wardrobes and privacy filters.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(onClick = onNavigateAvatar3D) {
-                        Text("Launch 3D")
-                    }
-                }
-            }
+            PracticalStepByStepGuideCard(isFa = isFa)
         }
 
         // 4. Guided Mode ("What should I do next?")
@@ -471,6 +447,103 @@ fun DashboardScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun PracticalStepByStepGuideCard(isFa: Boolean) {
+    var expanded by remember { mutableStateOf(false) }
+    val steps = remember(isFa) {
+        if (isFa) {
+            listOf(
+                "۱. گفتگوی صوتی و متنی با نفس" to "در کارت «دستیار صوتی نفس» روی دکمه میکروفون بزنید یا دستور متنی بنویسید و ارسال کنید؛ پاسخ به‌صورت متنی و گفتاری (TTS) پخش می‌شود.",
+                "۲. ساخت ویدیو و ریلز فروش ۶۰ ثانیه‌ای (MP4 واقعی)" to "به تب «استودیو > کارخانه محتوا» بروید، نام محصول، امتیاز و قیمت/CTA را پر کنید و دکمه «ساخت ریلز فروش ۶۰ ثانیه‌ای» را بزنید تا اسکریپت، صداگذاری و فایل MP4 محلی تولید شود.",
+                "۳. ریمیکس و ترجمه/زیرنویس فارسی ویدیوهای بدون کپی‌رایت" to "در تب «کارخانه محتوا»، با دکمه «یوتیوب CC» یا «آرشیو آزاد» محتوای دارای مجوز Creative Commons بیابید، سپس عنوان/متن ویدیو را در بخش «ریمیکس، ترجمه فارسی، زیرنویس SRT و صداگذاری» وارد کرده و اجرا کنید.",
+                "۴. فروش و تحویل خودکار ویدیو با ربات تلگرام" to "پس از استقرار بک‌اند با توکن ربات و OWNER_TELEGRAM_USER_IDS، مشتری در ربات با /packages پکیج را دیده، با /order_video سفارش ثبت و با /pay فیش را ارسال می‌کند؛ شما با /approve_order تأیید کرده و ویدیو به تلگرام مشتری تحویل می‌شود.",
+                "۵. اتصال سالن‌یار، فیس‌گارد و ساخت پیری به API آفرینا" to "به «تنظیمات > سرور مرکزی Control-Plane» بروید و نشانی سرور را ذخیره کنید؛ سپس در کارت «درگاه API برای برنامه‌های دیگر» پریست SalonYar یا FaceGuard را انتخاب و کلید X-Afrina-Api-Key را صادر کرده و به /v1/ai/image با transformationMode=FACE_AGING ارسال کنید.",
+                "۶. استایل‌دهی ۳بعدی نفس، لنز، لباس و کارگردانی تبلیغ" to "از منوی بالای صفحه (≡) وارد «استودیوی ظاهر ۳بعدی نفس» شوید؛ رنگ پوست را با لباس هماهنگ کنید، لنز چشم، مدل/رنگ مو، تاج، نقاب، عینک و تاتو را انتخاب کرده و پرامپت پوستر یا سناریوی کارگردانی تبلیغ بسازید.",
+            )
+        } else {
+            listOf(
+                "1. Voice & Text Executive Chat" to "Use the microphone button or text box in Voice Assistant to speak with Nafas and receive spoken/written guidance.",
+                "2. Generate 60s Sales Reel (Local MP4)" to "Open Studio > Content Factory, enter product details, and tap Create 60s Sales Reel to build script, voiceover, and real MP4.",
+                "3. YouTube CC Remix & Persian Subtitles" to "Search YouTube CC / Openverse in Content Factory, then run Remix, Persian Translation, SRT Subtitles & Dubbing.",
+                "4. Telegram Video Sales & Delivery" to "Customers browse /packages, place /order_video and /pay; you approve via /approve_order and the video is delivered to Telegram.",
+                "5. Connect SalonYar, FaceGuard & Face Aging API" to "Save Backend URL in Settings, issue an X-Afrina-Api-Key for salonyar-app or faceguard-app, and call /v1/ai/image with FACE_AGING.",
+                "6. 3D Nafas Styling & Commercial Directing" to "Open 3D Avatar Studio from top menu (≡) to match skin tone to outfit, change eye lenses, hair, crown, veil, sunglasses, tattoos, and direct ad scenarios.",
+            )
+        }
+    }
+
+    AfrinaSurfaceCard(
+        modifier = Modifier
+            .widthIn(max = 760.dp)
+            .testTag("practical_step_guide_card"),
+        highlightColor = AfrinaPalette.SageHealthy,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MenuBook,
+                    contentDescription = "Practical Guide",
+                    tint = AfrinaPalette.SageHealthy,
+                )
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = if (isFa) "راهنمای گام‌به‌گام عملی (قابلیت‌های قابل اجرا)" else "Practical Step-by-Step Guide (Ready Features)",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = if (isFa) "۶ دستورالعمل اجرایی بدون نیاز به امکانات تکمیلی" else "6 actionable workflows ready to run right now",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            IconButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier.testTag("toggle_practical_guide_button"),
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Collapse guide" else "Expand guide",
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                steps.forEach { (title, body) ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
