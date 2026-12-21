@@ -295,7 +295,9 @@ class SettingsViewModel(
                 isRegistering = true,
                 statusFa = "در حال احراز هویت و ثبت $cleanAppId در درگاه API...",
             )
-            val storedBearer = vaultCryptoManager.readDecryptedCredentialRaw(CREDENTIAL_ALIAS).orEmpty()
+            val storedBearer = (vaultCryptoManager as? com.example.afrina.core.domain.VaultTransportSecretProvider)
+                ?.readCredentialForAuthorizedTransport(CREDENTIAL_ALIAS)
+                .orEmpty()
             val bearerResult = if (founderEmail.isNotBlank() && founderPassword.isNotBlank()) {
                 client.loginFounder(url, founderEmail, founderPassword).map { it.accessToken }
             } else if (storedBearer.isNotBlank()) {

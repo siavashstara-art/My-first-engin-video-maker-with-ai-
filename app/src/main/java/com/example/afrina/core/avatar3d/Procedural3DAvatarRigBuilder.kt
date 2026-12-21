@@ -5,6 +5,7 @@ import com.example.afrina.core.avatar.AvatarAnimationState
 import com.example.afrina.core.avatar.AvatarCustomizationState
 import com.example.afrina.core.avatar.BeardStylePreset
 import com.example.afrina.core.avatar.BodyProportionsConfig
+import com.example.afrina.core.avatar.ClothingCategory
 import com.example.afrina.core.avatar.HairStylePreset
 import kotlin.math.PI
 import kotlin.math.cos
@@ -564,5 +565,19 @@ object Procedural3DAvatarRigBuilder {
             0, 3, 5, 0, 5, 4,
         )
         return MeshGeometry3D(name, pos, norm, idx, baseColorRgb)
+    }
+
+    fun buildOutfitHeadCoverMesh(state: AvatarCustomizationState): MeshGeometry3D? {
+        if (state.currentOutfit.category != ClothingCategory.MODEST_AND_HIJAB) return null
+        return createEllipsoid(
+            name = "head_cover_${state.currentOutfit.itemId}",
+            rx = 0.125f,
+            ry = 0.15f,
+            rz = 0.128f,
+            latSegs = 14,
+            lonSegs = 18,
+            offsetY = 0.15f,
+            baseColorRgb = state.currentOutfit.primaryColorRgb,
+        )
     }
 }

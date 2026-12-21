@@ -763,7 +763,7 @@ class AfrinaContentFactoryEngine(
             deliverableType = deliverable,
             productionMode = ProductionMode.LICENSED_MEDIA_REMIX,
             publishingMode = publishingMode,
-            currentStage = FactoryPipelineStage.LOCALIZATION_AND_DUBBING,
+            currentStage = FactoryPipelineStage.SUBTITLES_AND_DUBBING,
             status = FactoryJobStatus.COMPLETED,
             scriptGenerationOrigin = origin,
             selectedAssetIds = resolvedAssets.map { it.assetId },

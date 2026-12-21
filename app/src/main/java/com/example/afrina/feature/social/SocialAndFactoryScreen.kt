@@ -569,6 +569,89 @@ private fun ReelsAndStoryStudioTab(
                         Text("⚡ استوری وایرال")
                     }
                 }
+
+                // Creative Feature: Trending Templates & AI Engagement Predictor
+                Spacer(Modifier.height(12.dp))
+                AfrinaSurfaceCard(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "✨ قالب‌های ترند آماده و پیش‌بینی نرخ تعامل (هوش مصنوعی)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AfrinaPalette.EmeraldNeon
+                        )
+                        Text(
+                            text = "انتخاب سریع الگوهای پربازدید اینستاگرام و تلگرام با تحلیل هوشمند پیش از انتشار:",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+
+                        var activeEngagementResult by remember { mutableStateOf<com.example.afrina.core.factory.EngagementPredictionResult?>(null) }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            com.example.afrina.core.factory.TrendingTemplatesEngine.presets.forEach { preset ->
+                                OutlinedButton(
+                                    onClick = {
+                                        onSelectDeliverableType(preset.deliverableType)
+                                        onCommandChanged(preset.samplePrompt)
+                                        activeEngagementResult = com.example.afrina.core.factory.EngagementPredictorEngine.analyze(
+                                            topic = preset.samplePrompt,
+                                            deliverableType = preset.deliverableType,
+                                            caption = preset.subtitleFa,
+                                            scriptLength = 30
+                                        )
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("${preset.badgeFa} ${preset.titleFa}")
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                val topicText = if (commandInput.isBlank()) "محتوای ویژه اینستاگرام و تلگرام" else commandInput
+                                activeEngagementResult = com.example.afrina.core.factory.EngagementPredictorEngine.analyze(
+                                    topic = topicText,
+                                    deliverableType = uiState.selectedDeliverableType,
+                                    caption = commandInput,
+                                    scriptLength = 45
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_engagement_predict_button")
+                        ) {
+                            Text("📊 تحلیل هوشمند و پیش‌بینی امتیاز وایرال شدن")
+                        }
+
+                        activeEngagementResult?.let { result ->
+                            Spacer(Modifier.height(4.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("امتیاز تعامل: ${result.score}/100 (${result.viralPotentialFa})", style = MaterialTheme.typography.labelLarge, color = AfrinaPalette.EmeraldNeon)
+                                Text("پیش‌بینی بازدید: ${result.predictedReachTier}", style = MaterialTheme.typography.bodySmall)
+                                Text("زمان انتشار طلایی: ${result.bestPostingTimeFa}", style = MaterialTheme.typography.bodySmall)
+                                result.recommendationsFa.forEach { rec ->
+                                    Text("• $rec", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

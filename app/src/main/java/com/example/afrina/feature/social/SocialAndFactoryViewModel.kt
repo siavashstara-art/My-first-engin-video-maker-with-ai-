@@ -576,12 +576,13 @@ class SocialAndFactoryViewModel(
             )
             res.fold(
                 onSuccess = { bp ->
-                    contentFactoryEngine.createJobFromVoiceOrTextCommand(
+                    contentFactoryEngine.createFromVoiceOrTextCommand(
                         actor = uaps.currentFounderActor(),
-                        commandText = "تولید تبلیغ و ریلز فروش برای ${bp.targetBrandOrApp} با آواتار ${bp.avatarDisplayName}:\n${bp.directedAdScenario}",
-                        deliverableType = ContentDeliverableType.PROMO_VIDEO,
-                        productionMode = ProductionMode.MIXED_EDIT,
-                        fromVoice = false,
+                        targetTenantId = "master",
+                        rawCommand = "تولید تبلیغ و ریلز فروش برای ${bp.targetBrandOrApp} با آواتار ${bp.avatarDisplayName}:\n${bp.directedAdScenario}",
+                        explicitDeliverableType = ContentDeliverableType.SALES_REEL_60S,
+                        explicitProductionMode = ProductionMode.HYBRID_PRODUCTION,
+                        isVoiceInput = false,
                     )
                     feedbackFlow.value = "آواتار ${bp.avatarDisplayName} (${bp.blueprintId}) و سناریوی کارگردانی تبلیغ آن با موفقیت در کارخانه محتوا ثبت شد."
                 },

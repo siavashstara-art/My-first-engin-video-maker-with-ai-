@@ -69,6 +69,22 @@ enum class ContentDeliverableType(
         defaultDurationSeconds = 30,
         formatLabel = "Telegram Media Post",
     ),
+    SOCIAL_EDUCATIONAL_CAROUSEL(
+        displayNameEn = "Educational Carousel (4:5)",
+        displayNameFa = "اسلایدهای آموزشی (۴:۵)",
+        defaultPlatform = SocialPlatform.INSTAGRAM,
+        orientation = VideoOrientation.PORTRAIT_720P,
+        defaultDurationSeconds = 30,
+        formatLabel = "Educational Carousel 4:5",
+    ),
+    AD_CAMPAIGN_SPOT(
+        displayNameEn = "Ad Campaign Spot (9:16)",
+        displayNameFa = "اسپات کمپین تبلیغاتی (۹:۱۶)",
+        defaultPlatform = SocialPlatform.INSTAGRAM,
+        orientation = VideoOrientation.PORTRAIT_720P,
+        defaultDurationSeconds = 45,
+        formatLabel = "Ad Campaign 9:16",
+    ),
 }
 
 data class VoiceTextContentCommand(

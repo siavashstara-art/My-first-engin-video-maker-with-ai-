@@ -46,18 +46,22 @@ object VoiceTextContentCommandParser {
     ): VoiceTextContentCommand {
         val clean = rawCommand.trim().ifBlank { "معرفی خلاقانه محصول آفرینا" }
         val lower = clean.lowercase()
+            .replace('۰', '0').replace('۱', '1').replace('۲', '2').replace('۳', '3').replace('۴', '4')
+            .replace('۵', '5').replace('۶', '6').replace('۷', '7').replace('۸', '8').replace('۹', '9')
 
         val hasSalesKeyword = "فروش" in lower || "تبلیغ" in lower || "تخفیف" in lower ||
             "سفارش" in lower || "sales" in lower || "promo" in lower || "offer" in lower
         val hasSixtyKeyword = "۶۰" in lower || "60" in lower || "یک دقیقه" in lower || "1 min" in lower
 
         val deliverable = explicitDeliverableType ?: when {
-            "استوری" in lower || "story" in lower || "stories" in lower -> ContentDeliverableType.STORY
-            hasSalesKeyword && (hasSixtyKeyword || "ریلز" in lower || "ریلیز" in lower || "reel" in lower) -> ContentDeliverableType.SALES_REEL_60S
-            "ریلز" in lower || "ریلیز" in lower || "reel" in lower -> ContentDeliverableType.REEL
-            "شورت" in lower || "short" in lower -> ContentDeliverableType.YOUTUBE_SHORT
-            "یوتیوب" in lower || "youtube" in lower -> ContentDeliverableType.YOUTUBE_LONG
-            "تلگرام" in lower || "telegram" in lower -> ContentDeliverableType.TELEGRAM_POST
+            "آموزش" in clean || "educational" in lower || "کاروسل" in clean -> ContentDeliverableType.SOCIAL_EDUCATIONAL_CAROUSEL
+            "کمپین" in clean || "campaign" in lower || "تبلیغاتی" in clean -> ContentDeliverableType.AD_CAMPAIGN_SPOT
+            "استوری" in clean || "story" in lower || "stories" in lower -> ContentDeliverableType.STORY
+            hasSalesKeyword && (hasSixtyKeyword || "ریلز" in clean || "ریلیز" in clean || "reel" in lower) -> ContentDeliverableType.SALES_REEL_60S
+            "ریلز" in clean || "ریلیز" in clean || "reel" in lower -> ContentDeliverableType.REEL
+            "شورت" in clean || "short" in lower -> ContentDeliverableType.YOUTUBE_SHORT
+            "یوتیوب" in clean || "youtube" in lower -> ContentDeliverableType.YOUTUBE_LONG
+            "تلگرام" in clean || "telegram" in lower -> ContentDeliverableType.TELEGRAM_POST
             hasSalesKeyword && hasSixtyKeyword -> ContentDeliverableType.SALES_REEL_60S
             else -> ContentDeliverableType.REEL
         }
@@ -404,6 +408,8 @@ class ContentAnalysisRemixAndDirector(
             ContentDeliverableType.SALES_REEL_60S -> 5
             ContentDeliverableType.YOUTUBE_LONG -> 5
             ContentDeliverableType.TELEGRAM_POST -> 3
+            ContentDeliverableType.SOCIAL_EDUCATIONAL_CAROUSEL -> 5
+            ContentDeliverableType.AD_CAMPAIGN_SPOT -> 4
         }
         val perSceneMs = ((command.targetDurationSeconds * 1_000L) / sceneCount)
             .coerceIn(
@@ -487,6 +493,8 @@ class ContentAnalysisRemixAndDirector(
                 ContentDeliverableType.YOUTUBE_SHORT -> "شورتس ۹:۱۶ با ریتم تند: ${command.topic}"
                 ContentDeliverableType.YOUTUBE_LONG -> "تحلیل جامع یوتیوب: ${command.topic}"
                 ContentDeliverableType.TELEGRAM_POST -> "پست خلاصه و کاربردی تلگرام: ${command.topic}"
+                ContentDeliverableType.SOCIAL_EDUCATIONAL_CAROUSEL -> "اسلایدهای آموزشی (۴:۵): ${command.topic}"
+                ContentDeliverableType.AD_CAMPAIGN_SPOT -> "اسپات کمپین تبلیغاتی (۹:۱۶): ${command.topic}"
             }
             centralMessage = if (command.deliverableType == ContentDeliverableType.SALES_REEL_60S) {
                 "ریلز فروش ۶۰ ثانیه‌ای ۵ مرحله‌ای برای ${command.topic} (${command.targetPlatform.displayNameFa})"

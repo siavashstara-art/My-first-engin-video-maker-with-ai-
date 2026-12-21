@@ -32,6 +32,8 @@ enum class ClothingCategory {
     CEREMONIAL,
     IRANIAN_REGIONAL,
     INTERNATIONAL,
+    MODEST_AND_HIJAB,
+    SWIMWEAR,
 }
 
 enum class AccessoryKind(val labelEn: String, val labelFa: String) {
@@ -267,6 +269,46 @@ class AvatarCustomizationEngine(
             description = "Relaxed contemporary smart-casual outfit",
             primaryColorRgb = 0x394E66,
             accentColorRgb = 0xD8CFC2,
+        ),
+        WardrobeItem(
+            itemId = "w-swimwear",
+            nameEn = "Professional Swimwear",
+            nameFa = "مایو حرفه‌ای",
+            category = ClothingCategory.SWIMWEAR,
+            description = "Athletic professional swimwear",
+            primaryColorRgb = 0x1A5276,
+            accentColorRgb = 0x5DADE2,
+            targetPersonas = setOf(AfrinaPersona.NAFAS, AfrinaPersona.AVA, AfrinaPersona.RADIN),
+        ),
+        WardrobeItem(
+            itemId = "w-abaya",
+            nameEn = "Classic Abaya",
+            nameFa = "عبایه کلاسیک",
+            category = ClothingCategory.MODEST_AND_HIJAB,
+            description = "Elegant modest abaya",
+            primaryColorRgb = 0x111116,
+            accentColorRgb = 0xD4AF37,
+            targetPersonas = setOf(AfrinaPersona.NAFAS, AfrinaPersona.AVA, AfrinaPersona.RADIN),
+        ),
+        WardrobeItem(
+            itemId = "w-burqa",
+            nameEn = "Burqa Ensemble",
+            nameFa = "برقع و پوشش سنتی",
+            category = ClothingCategory.MODEST_AND_HIJAB,
+            description = "Traditional burqa and veil ensemble",
+            primaryColorRgb = 0x221E1F,
+            accentColorRgb = 0xC99E67,
+            targetPersonas = setOf(AfrinaPersona.NAFAS, AfrinaPersona.AVA, AfrinaPersona.RADIN),
+        ),
+        WardrobeItem(
+            itemId = "w-manto-hijab",
+            nameEn = "Modern Manto and Hijab",
+            nameFa = "مانتو و حجاب مدرن",
+            category = ClothingCategory.MODEST_AND_HIJAB,
+            description = "Contemporary Iranian manto and coordinated hijab",
+            primaryColorRgb = 0x2C3E50,
+            accentColorRgb = 0x1ABC9C,
+            targetPersonas = setOf(AfrinaPersona.NAFAS, AfrinaPersona.AVA, AfrinaPersona.RADIN),
         ),
     )
 
