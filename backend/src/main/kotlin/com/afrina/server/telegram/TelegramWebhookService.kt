@@ -161,11 +161,13 @@ class TelegramWebhookService(
         // Prefer cloud video generation when configured; cleanly fall back to Creative Studio brief/storyboard package
         // when cloud video backend is offline, and fail honestly only if all upstream providers fail.
         val videoAttempt = runCatching {
+            val orderVideoApprovalId = jobAndAiService.createOwnerOrderVideoApproval(ownerCaller)
             jobAndAiService.submitVideoJob(
                 caller = ownerCaller,
                 req = CreateVideoGenerationRequest(
                     prompt = "Promotional video (${existing.packageId}, ${defaultDurationFor(existing.packageId)}s): ${existing.brief}",
                     durationSeconds = defaultDurationFor(existing.packageId).coerceIn(4, 15),
+                    explicitBudgetApprovalId = orderVideoApprovalId,
                     idempotencyKey = "tgord-${existing.orderId}",
                 ),
             )
@@ -282,6 +284,16 @@ class TelegramWebhookService(
         val command = parts[0].substringBefore("@").lowercase()
         val arg = parts.getOrNull(1).orEmpty().trim()
 
+        if (command in OWNER_ONLY_COMMANDS && role != TelegramUserRole.OWNER) {
+            rateLimiter.checkEndpoint("tg:${userId ?: chatId}", customLimit = config.perUserRateLimitPerMin)
+            safeSendMessage(chatId, "Owner permission required for command $command.")
+            return TelegramWebhookAck(
+                accepted = false,
+                updateId = update.updateId,
+                disposition = "OWNER_COMMAND_DENIED",
+            )
+        }
+
         val isPublicStorefrontCommand = config.customerStorefrontEnabled &&
             userId != null &&
             (command in STOREFRONT_COMMANDS || (role == TelegramUserRole.UNAUTHORIZED && (command == "/start" || command == "/help")))
@@ -297,15 +309,6 @@ class TelegramWebhookService(
         }
 
         rateLimiter.checkEndpoint("tg:${userId ?: chatId}", customLimit = config.perUserRateLimitPerMin)
-
-        if (command in OWNER_ONLY_COMMANDS && role != TelegramUserRole.OWNER) {
-            safeSendMessage(chatId, "Owner permission required for command $command.")
-            return TelegramWebhookAck(
-                accepted = false,
-                updateId = update.updateId,
-                disposition = "OWNER_COMMAND_DENIED",
-            )
-        }
 
         if (isPublicStorefrontCommand && role == TelegramUserRole.UNAUTHORIZED) {
             return handleStorefrontCommand(update.updateId, chatId, userId!!, message.from?.firstName.orEmpty(), command, arg)

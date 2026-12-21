@@ -154,6 +154,20 @@ class JobAndAiExecutionService(
         )
     }
 
+    fun createOwnerOrderVideoApproval(ownerCaller: CallerIdentity): String =
+        platform.createSpendingApproval(
+            caller = ownerCaller,
+            req = com.afrina.server.models.CreateSpendingApprovalRequest(
+                capability = CapabilityType.CLOUD_GENERATIVE_VIDEO,
+                maxApprovedCostUsd = 2.0,
+                allowUnknownCost = true,
+                allowSensitiveData = false,
+                targetUserId = ownerCaller.userId,
+                targetAppId = ownerCaller.appId,
+                ttlSeconds = 300L,
+            ),
+        ).approvalId
+
     fun submitTextReasoning(caller: CallerIdentity, req: CreateTextReasoningRequest): GenerationJobResponse {
         if (req.prompt.isBlank()) throw ValidationException("Prompt must not be blank.")
         enforceContentRatingAndPrivacy(
@@ -257,6 +271,27 @@ class JobAndAiExecutionService(
             }
         }
 
+        if (caller.authMethod == "TELEGRAM_WEBHOOK" && caller.appId == "telegram-gateway" && store.getApplication(caller.appId) == null) {
+            store.putApplication(
+                com.afrina.server.models.ApplicationSummary(
+                    appId = "telegram-gateway",
+                    name = "AFRINA Telegram Bot Gateway",
+                    ownerUserId = caller.userId,
+                    tenantId = "founder-primary",
+                    editionTier = com.afrina.server.models.EditionTier.FOUNDER_MASTER,
+                    maxContentRating = ContentRating.RATING_18_PLUS,
+                    status = com.afrina.server.models.ApplicationStatus.ACTIVE,
+                    allowedCapabilities = CapabilityType.entries.toList(),
+                    rateLimitPerMinute = config.appRateLimitPerMinute,
+                    dailyQuota = 50_000,
+                    monthlyQuota = 1_000_000,
+                    callerUserId = caller.userId,
+                    callerRole = caller.role,
+                    createdAtEpochMs = store.nowMs(),
+                )
+            )
+        }
+
         platform.consumeQuotaAndAuthorizeApp(caller, capability)
 
         val jobId = "job-${UUID.randomUUID().toString().take(10)}"
@@ -320,7 +355,7 @@ class JobAndAiExecutionService(
                         com.afrina.server.providers.UnifiedProviderRequest(
                             modality = modality,
                             prompt = prompt,
-                            modelId = modelId,
+                            preferredModelId = modelId,
                             allowPaidFallback = false,
                             explicitOwnerPaidApproval = false,
                             selfHostedInfraAvailable = false,
