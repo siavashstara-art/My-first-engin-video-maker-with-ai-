@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -159,8 +160,8 @@ class FounderMasterMissionAcceptanceTest {
                 PaidFrontierCloudAdapter(),
             ),
             approvalGrantResolver = { proposalId ->
-                db.paidInferenceApprovalDao().getById(proposalId)
-                    ?.takeIf { it.status == ApprovalStatus.EXECUTING.name && !it.isExecuted }
+                db.approvalDao().getAll()
+                    .find { it.approvalId == proposalId && it.status.equals("APPROVED", ignoreCase = true) }
                     ?.toPaidApprovalGrant()
             },
         )
@@ -258,6 +259,9 @@ class FounderMasterMissionAcceptanceTest {
             composeRule.onNodeWithTag("founder_greeting_text").assertIsDisplayed()
             composeRule.onNodeWithTag("voice_mic_button").assertIsDisplayed()
             composeRule.onNodeWithTag("voice_stop_tts_button").assertIsDisplayed()
+            composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("technical_details_toggle"))
+            composeRule.onNodeWithTag("technical_details_toggle").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("what_next_button"))
             composeRule.onNodeWithTag("what_next_button").assertIsDisplayed()
 
@@ -301,10 +305,13 @@ class FounderMasterMissionAcceptanceTest {
         try {
             val stack = buildStack(context, db)
             SeedDataInitializer.ensureSeeded(db)
+            stack.gateway.configureFounderPasscode("Founder#2222")
+            stack.gateway.authenticateWithFounderPasscode("Founder#2222")
+            stack.gitHubAdapter.requestMergeOrReleaseAction("owner", "afrina", "main")
             stack.assistant.initializeAndRefreshGreeting()
 
             val turn = stack.assistant.handleFounderRequest("وضعیت پروژه‌های من را بررسی کن")
-            assertEquals(GuidedMissionStatus.NEEDS_APPROVAL, turn.missionStatus) // seeded DB has pending approval
+            assertEquals(GuidedMissionStatus.NEEDS_APPROVAL, turn.missionStatus) // gateway has pending approval
             assertTrue(turn.assistantReplyFa.contains("پروژه ثبت‌شده"))
             assertTrue(turn.assistantReplyFa.contains("تسک باز"))
 
@@ -622,6 +629,7 @@ class FounderMasterMissionAcceptanceTest {
             SeedDataInitializer.ensureSeeded(db)
             stack.gateway.configureFounderPasscode("Founder#5555")
             stack.gateway.authenticateWithFounderPasscode("Founder#5555")
+            stack.gitHubAdapter.requestMergeOrReleaseAction("owner", "afrina", "main")
 
             // 1. Inspect-and-fix natural Persian request
             val fixTurn = stack.assistant.handleFounderRequest("این پروژه را بررسی کن و مشکلاتش را اصلاح کن")

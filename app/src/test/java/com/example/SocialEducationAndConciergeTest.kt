@@ -12,7 +12,7 @@ import com.example.afrina.core.factory.ContentDeliverableType
 import com.example.afrina.core.factory.LicensedMediaDiscoveryClient
 import com.example.afrina.core.factory.VoiceTextContentCommandParser
 import com.example.afrina.core.gateway.FounderExecutionGateway
-import com.example.afrina.core.integrations.MobileConciergeManager
+import com.example.afrina.core.avatar.BusinessStudioTemplates
 import com.example.afrina.core.domain.VaultCryptoManager
 import com.example.afrina.core.domain.VaultTransportSecretProvider
 import com.example.afrina.core.persona.CentralPersonaOrchestrator
@@ -20,8 +20,11 @@ import com.example.afrina.core.persona.AfrinaEdition
 import com.example.afrina.core.persona.SharedMemoryManager
 import com.example.afrina.core.social.AfrinaSocialHubEngine
 import com.example.afrina.core.social.RealSocialPlatformTransport
+import com.example.afrina.feature.coding.NafasAppTemplates
+import com.example.afrina.feature.coding.NafasCodingWorkspaceEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,16 +118,29 @@ class SocialEducationAndConciergeTest {
     }
 
     @Test
-    fun `mobile concierge builds Play-safe Intents and diagnoses unfinished code errors`() {
-        val shareIntent = MobileConciergeManager.buildShareTextIntent("Hello Nafas", "Title")
-        assertEquals(Intent.ACTION_CHOOSER, shareIntent.action)
+    fun `business templates, starter app templates, and coding workspace security work cleanly`() {
+        assertEquals(6, BusinessStudioTemplates.all.size)
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "salon" })
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "gym" })
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "boutique" })
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "academy" })
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "doctor" })
+        assertTrue(BusinessStudioTemplates.all.any { it.id == "online_shop" })
 
-        val webIntent = MobileConciergeManager.buildWebIntent("afrina.ai")
-        assertEquals(Intent.ACTION_VIEW, webIntent.action)
-        assertEquals("https://afrina.ai", webIntent.dataString)
+        assertEquals(4, NafasAppTemplates.all.size)
+        assertTrue(NafasAppTemplates.all.all { it.files.isNotEmpty() })
 
-        val diag = MobileConciergeManager.diagnoseUnfinishedCodeOrError("Kotlin compiler: NAMED_PARAMETER_NOT_FOUND No parameter with name 'modelId'")
-        assertTrue(diag.actionableStepsFa.isNotEmpty())
-        assertTrue(diag.issueCategory.contains("پارامتر"))
+        val sanitized = NafasCodingWorkspaceEngine.sanitizeRelativePath("../../etc/passwd")
+        assertFalse(sanitized.contains(".."))
+
+        val reply = """
+            Here is your file:
+            ```html:index.html
+            <h1>Hello Nafas</h1>
+            ```
+        """.trimIndent()
+        val extracted = NafasCodingWorkspaceEngine.extractCodeFilesFromReply(reply)
+        assertEquals(1, extracted.size)
+        assertEquals("index.html", extracted.first().relativePath)
     }
 }

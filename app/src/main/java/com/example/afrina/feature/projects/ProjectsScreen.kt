@@ -63,6 +63,15 @@ fun ProjectsScreen(
     onCreateProject: (name: String, repo: String, stack: String, desc: String) -> Unit,
     onCreateTask: (projectId: String, title: String) -> Unit,
     onToggleTask: (DevTask) -> Unit,
+    onUpdateGitHubField: ((GitHubStudioState) -> GitHubStudioState) -> Unit = {},
+    onSelectGitHubRepo: (com.example.afrina.core.integrations.GitHubRepoDto) -> Unit = {},
+    onLoadGitHubRepos: () -> Unit = {},
+    onInspectGitHubRepo: () -> Unit = {},
+    onRerunGitHubWorkflow: (Long) -> Unit = {},
+    onLoadGitHubFile: () -> Unit = {},
+    onDraftWithNafas: () -> Unit = {},
+    onSubmitGitHubPr: () -> Unit = {},
+    onOpenCodingStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAfrinaStrings.current
@@ -120,6 +129,23 @@ fun ProjectsScreen(
                     Text(strings.addProject, modifier = Modifier.padding(start = 6.dp))
                 }
             }
+        }
+
+        item {
+            GitHubEngineeringPanel(
+                state = uiState.gitHubStudio,
+                isFa = isFa,
+                onUpdateField = onUpdateGitHubField,
+                onSelectRepo = onSelectGitHubRepo,
+                onLoadRepos = onLoadGitHubRepos,
+                onInspectRepo = onInspectGitHubRepo,
+                onRerunWorkflow = onRerunGitHubWorkflow,
+                onLoadFile = onLoadGitHubFile,
+                onDraftWithNafas = onDraftWithNafas,
+                onSubmitPr = onSubmitGitHubPr,
+                onOpenCodingStudio = onOpenCodingStudio,
+                modifier = Modifier.widthIn(max = 760.dp),
+            )
         }
 
         if (uiState.projects.isEmpty()) {

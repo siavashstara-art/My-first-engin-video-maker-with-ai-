@@ -113,6 +113,14 @@ data class GitHubCreatePullRequestBody(
 )
 
 @JsonClass(generateAdapter = true)
+data class GitHubCreateRepoRequest(
+    val name: String,
+    val description: String = "",
+    val private: Boolean = true,
+    @Json(name = "auto_init") val autoInit: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
 data class GitHubPullRequestDto(
     val id: Long,
     val number: Int,
@@ -199,6 +207,13 @@ interface GitHubApiService {
         @Header("Accept") accept: String = "application/vnd.github+json",
         @Query("per_page") perPage: Int = 20,
     ): Response<List<GitHubRepoDto>>
+
+    @POST("user/repos")
+    suspend fun createUserRepository(
+        @Header("Authorization") bearerAuth: String,
+        @Body body: GitHubCreateRepoRequest,
+        @Header("Accept") accept: String = "application/vnd.github+json",
+    ): Response<GitHubRepoDto>
 
     @GET("repos/{owner}/{repo}")
     suspend fun getRepository(

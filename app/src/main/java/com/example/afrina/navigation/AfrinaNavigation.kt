@@ -92,9 +92,16 @@ import com.example.afrina.feature.social.SocialAndFactoryScreen
 import com.example.afrina.feature.social.SocialAndFactoryViewModel
 import com.example.afrina.core.avatar.AvatarCustomizationEngine
 import com.example.afrina.feature.avatar3d.Afrina3DStudioScreen
+import com.example.afrina.feature.coding.NafasCodingStudioScreen
+import com.example.afrina.feature.coding.NafasCodingStudioViewModel
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.width
+import com.example.afrina.core.domain.PersonaArchitectureRepository
+import com.example.afrina.core.domain.VaultTransportSecretProvider
+import com.example.afrina.core.voice.AndroidSpeechToTextEngine
+import com.example.afrina.core.voice.AndroidTextToSpeechOutputPort
 
 enum class AfrinaDestination(val route: String, val icon: ImageVector, val showInPrimaryBar: Boolean = true) {
     Dashboard("dashboard", Icons.Outlined.Dashboard, showInPrimaryBar = true),
@@ -118,6 +125,11 @@ fun AfrinaRootShell(
     pipelinesViewModel: PipelinesViewModel,
     settingsViewModel: SettingsViewModel,
     avatarCustomizationEngine: AvatarCustomizationEngine? = null,
+    codingStudioViewModel: NafasCodingStudioViewModel? = null,
+    personaRepository: PersonaArchitectureRepository? = null,
+    speechToTextEngine: AndroidSpeechToTextEngine? = null,
+    textToSpeechOutputPort: AndroidTextToSpeechOutputPort? = null,
+    vaultSecretProvider: VaultTransportSecretProvider? = null,
 ) {
     val strings = LocalAfrinaStrings.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
@@ -306,6 +318,16 @@ fun AfrinaRootShell(
                                 onNavigateAgents = { navigateTo(AfrinaDestination.Agents) },
                                 onNavigatePipelines = { navigateTo(AfrinaDestination.Pipelines) },
                                 onNavigateAvatar3D = { navController.navigate("avatar_3d") },
+                                onNavigateVideoStudio = { navigateTo(AfrinaDestination.VideoStudio) },
+                                onNavigateCodingStudio = { navController.navigate("coding_studio") },
+                                onSendPosterToVideo = { posterUri ->
+                                    videoStudioViewModel.addSelectedImages(listOf(posterUri))
+                                    studioTabIndex = 1
+                                    navigateTo(AfrinaDestination.VideoStudio)
+                                },
+                                avatarCustomizationEngine = avatarCustomizationEngine,
+                                ttsOutputPort = textToSpeechOutputPort,
+                                vaultSecretProvider = vaultSecretProvider,
                                 onMicPermissionResult = dashboardViewModel::onMicrophonePermissionChanged,
                                 onStartVoiceListening = dashboardViewModel::startVoiceListening,
                                 onStopAndSubmitVoice = dashboardViewModel::stopAndSubmitVoice,
@@ -330,6 +352,15 @@ fun AfrinaRootShell(
                                 onCreateProject = projectsViewModel::createProject,
                                 onCreateTask = projectsViewModel::createTask,
                                 onToggleTask = projectsViewModel::toggleTask,
+                                onUpdateGitHubField = projectsViewModel::updateGitHubField,
+                                onSelectGitHubRepo = projectsViewModel::selectGitHubRepository,
+                                onLoadGitHubRepos = projectsViewModel::loadGitHubRepositories,
+                                onInspectGitHubRepo = projectsViewModel::inspectGitHubRepoAndRuns,
+                                onRerunGitHubWorkflow = projectsViewModel::rerunGitHubWorkflow,
+                                onLoadGitHubFile = projectsViewModel::loadGitHubFile,
+                                onDraftWithNafas = projectsViewModel::draftCodeUpgradeWithNafas,
+                                onSubmitGitHubPr = projectsViewModel::submitIsolatedBranchAndPr,
+                                onOpenCodingStudio = { navController.navigate("coding_studio") },
                             )
                         }
                         composable(AfrinaDestination.Agents.route) {
@@ -580,7 +611,46 @@ fun AfrinaRootShell(
                                         directedAdScenario = script,
                                     )
                                 },
+                                onSendPosterToVideo = { posterUri ->
+                                    videoStudioViewModel.addSelectedImages(listOf(posterUri))
+                                    studioTabIndex = 1
+                                    navController.popBackStack()
+                                    navigateTo(AfrinaDestination.VideoStudio)
+                                },
+                                personaRepository = personaRepository,
+                                speechToTextEngine = speechToTextEngine,
+                                textToSpeechOutputPort = textToSpeechOutputPort,
                             )
+                        }
+                        if (codingStudioViewModel != null) {
+                            composable("coding_studio") {
+                                val codingState by codingStudioViewModel.uiState.collectAsStateWithLifecycle()
+                                NafasCodingStudioScreen(
+                                    uiState = codingState,
+                                    onBack = { navController.popBackStack() },
+                                    onChatInputChange = codingStudioViewModel::updateChatInput,
+                                    onSendChat = codingStudioViewModel::sendChatMessage,
+                                    onErrorLogChange = codingStudioViewModel::updateErrorLogDraft,
+                                    onApplyExtractedFiles = codingStudioViewModel::applyExtractedFilesToWorkspace,
+                                    onCreateNewFile = { path -> codingStudioViewModel.createNewWorkspaceFile(path) },
+                                    onSelectFile = codingStudioViewModel::selectActiveFile,
+                                    onEditFileContent = codingStudioViewModel::editActiveFileContent,
+                                    onSaveActiveFile = codingStudioViewModel::saveActiveFileToDisk,
+                                    onDeleteActiveFile = codingStudioViewModel::deleteActiveFile,
+                                    onShareActiveFile = codingStudioViewModel::shareActiveFile,
+                                    onUpdateGitHubState = codingStudioViewModel::updateGitHubState,
+                                    onLoadRepos = codingStudioViewModel::loadGitHubRepos,
+                                    onSelectRepo = codingStudioViewModel::selectGitHubRepo,
+                                    onCreateRepo = codingStudioViewModel::createNewGitHubRepo,
+                                    onBrowseDir = codingStudioViewModel::browseGitHubDirectory,
+                                    onOpenGitHubFile = codingStudioViewModel::openGitHubFileIntoWorkspace,
+                                    onDiagnoseGitHub = codingStudioViewModel::diagnoseGitHubBuildAndBugs,
+                                    onRerunWorkflow = codingStudioViewModel::rerunWorkflow,
+                                    onPushWorkspace = codingStudioViewModel::pushWorkspaceFilesToGitHub,
+                                    onDismissBanner = codingStudioViewModel::dismissBanner,
+                                    onLoadAppTemplate = codingStudioViewModel::loadAppTemplate,
+                                )
+                            }
                         }
                     }
                 }
@@ -608,6 +678,10 @@ fun AfrinaRootShell(
             onOpenAvatar3D = {
                 showCapabilitiesMenu = false
                 navController.navigate("avatar_3d")
+            },
+            onOpenCodingStudio = {
+                showCapabilitiesMenu = false
+                navController.navigate("coding_studio")
             },
             onDismiss = { showCapabilitiesMenu = false },
         )
@@ -708,6 +782,7 @@ private fun CapabilitiesMenuSheet(
     onOpenSocialHub: () -> Unit,
     onOpenPipelines: () -> Unit,
     onOpenAvatar3D: () -> Unit,
+    onOpenCodingStudio: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedFutureNote by remember { mutableStateOf<String?>(null) }
@@ -764,6 +839,45 @@ private fun CapabilitiesMenuSheet(
                             "تغییر رنگ پوست هم‌خوان با لباس، لنز چشم، مدل و رنگ مو، تاج، نقاب، عینک آفتابی، تاتو موقت و تولید سناریو و آواتار سفارشی."
                         } else {
                             "Customize skin tone matching outfit, eye lenses, hair style/color, crown, veil, sunglasses, tattoos & ad scripts."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenCodingStudio)
+                        .testTag("menu_coding_studio_item"),
+                    highlightColor = AfrinaPalette.SageHealthy,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Code, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isFa) "محیط کدنویسی تخصصی خانم نفس (IDE و گیت‌هاب)" else "Nafas Coding Studio (IDE & GitHub)",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        StatusPill(label = if (isFa) "قابل اجرا" else "Ready", color = AfrinaPalette.SageHealthy)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isFa) {
+                            "گفتگو برای ساخت برنامه چندفایلی، ویرایشگر کد، رفع باگ و خطای بیلد، ساخت ریپازیتوری جدید و ارسال به گیت‌هاب."
+                        } else {
+                            "Chat to build multi-file apps, edit code, debug CI errors, create GitHub repos & push PRs."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

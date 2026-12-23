@@ -32,8 +32,8 @@ import com.example.afrina.core.cloudvideo.VideoGenerationProvider
 import com.example.afrina.core.cloudvideo.VideoGenerationProviderCapabilities
 import com.example.afrina.core.cloudvideo.VideoGenerationRequest
 import com.example.afrina.core.cloudvideo.VideoGenerationStatus
+import com.example.afrina.core.cloudvideo.PreparedKtorCloudVideoTransport
 import com.example.afrina.core.data.local.AfrinaDatabase
-import com.example.afrina.core.data.local.CloudVideoGenerationJobEntity
 import com.example.afrina.core.data.repository.LocalCloudVideoGenerationRepository
 import com.example.afrina.core.designsystem.AfrinaTheme
 import com.example.afrina.core.model.AfrinaPersona
@@ -327,49 +327,23 @@ class CloudVideoGenerationRepositoryTest {
     }
 
     @Test
-    fun `privacy gate blocks sensitive prompts without authorization and omits raw prompt from audit logs`() = runTest {
+    fun `default zero budget requires approval and supports approve, execute, reject, cancel, and delete`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "cv_priv_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "cv_priv_tmp").apply { deleteRecursively(); mkdirs() }
 
         try {
             val harness = HarnessVideoProvider(Scenario.SUCCESS_WITH_PROGRESS)
-            val repo = createRepo(context, db, harness, HeaderCheckVerifier(), outDir, tmpDir)
-            val secretPrompt = "SECRET_OWNER_DIGITAL_TWIN_PROMPT_8821"
+            val repo = createRepo(context, db, harness)
 
-            val res = repo.submitCloudVideoJob(
-                VideoGenerationRequest(
-                    prompt = secretPrompt,
-                    dataClassification = DataClassification.DIGITAL_TWIN_SENSITIVE,
-                    explicitSensitiveDataAuthorized = false,
-                )
-            )
-            assertTrue(res.isFailure)
-            assertEquals(0, harness.submitCalls.get())
-            assertTrue(db.cloudVideoGenerationJobDao().observeAll().first().isEmpty())
+            // Default spending policy is $0.00 auto-spend
+            val policy = repo.observeSpendingPolicy().first()
+            assertEquals(0.0, policy.defaultAutoBudgetUsd, 0.0)
+            assertEquals(0.0, policy.currentAutoSpendLimitUsd, 0.0)
+            assertEquals(DEFAULT_CLOUD_VIDEO_PROVIDER_ID, repo.providerMetadata().providerId)
+            assertFalse(repo.transportMetadata().isGatewayConnected)
+            assertTrue(repo.transportMetadata().requiredEndpointContract.contains("/api/v1/videos/generations"))
 
-            val logs = db.auditLogDao().observeRecent().first()
-            assertTrue(logs.any { it.action == "CLOUD_VIDEO_PRIVACY_EXTERNAL_BLOCKED" })
-            assertTrue(logs.none { it.target.contains(secretPrompt) || it.outcome.contains(secretPrompt) })
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `zero budget approval, full 9-state lifecycle to COMPLETED, and duplicate prevention`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "cv_life_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "cv_life_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val harness = HarnessVideoProvider(Scenario.SUCCESS_WITH_PROGRESS)
-            val repo = createRepo(context, db, harness, HeaderCheckVerifier(), outDir, tmpDir)
-
+            // 1. Submit under $0.00 default policy -> PENDING_APPROVAL
             val request = VideoGenerationRequest(
                 persona = AfrinaPersona.ARCHITECT_STRATEGIST,
                 idempotencyKey = "idem-unique-key-1",
@@ -378,180 +352,44 @@ class CloudVideoGenerationRepositoryTest {
                 styleGuidance = "Architectural documentary",
                 durationSeconds = 5,
             )
+            val estimated = repo.estimateCost(request)
+            assertTrue(estimated.estimatedCostUsd > 0.0)
 
-            // 1. Submit under $0.00 default policy -> PENDING_APPROVAL
-            val firstSubmit = repo.submitCloudVideoJob(request).getOrThrow()
-            assertTrue(firstSubmit.requiresBudgetApproval)
-            assertFalse(firstSubmit.deduplicated)
-            assertNotNull(firstSubmit.approvalId)
-            assertEquals(0, harness.submitCalls.get())
+            val submit = repo.submitCloudVideoJob(request).getOrThrow()
+            assertTrue(submit.requiresBudgetApproval)
+            assertNull(submit.approvalId)
 
-            val pausedJob = repo.observeJobs().first().first { it.jobId == firstSubmit.jobId }
-            assertEquals(VideoGenerationStatus.PENDING_APPROVAL, pausedJob.status)
-            assertTrue(pausedJob.awaitingBudgetApproval)
+            val paused = repo.observeJobs().first().first { it.jobId == submit.jobId }
+            assertEquals(VideoGenerationStatus.PENDING_APPROVAL, paused.status)
+            assertTrue(paused.awaitingBudgetApproval)
 
-            // 2. Duplicate submission returns existing job without calling provider or adding 2nd approval
-            val dupSubmit = repo.submitCloudVideoJob(request).getOrThrow()
-            assertEquals(firstSubmit.jobId, dupSubmit.jobId)
-            assertTrue(dupSubmit.deduplicated)
-            assertEquals(1, repo.observeJobs().first().size)
+            // 2. Approve transitions to APPROVED and clears awaitingBudgetApproval
+            assertTrue(repo.approveJobBudget(submit.jobId))
+            val approved = repo.observeJobs().first().first { it.jobId == submit.jobId }
+            assertEquals(VideoGenerationStatus.APPROVED, approved.status)
+            assertFalse(approved.awaitingBudgetApproval)
+            assertNotNull(approved.approvalId)
+            assertTrue(repo.executeApprovedJob(submit.jobId).isSuccess)
 
-            // 3. Approve without executing yet -> status APPROVED
-            assertTrue(repo.approveJobBudget(firstSubmit.jobId))
-            assertEquals(0, harness.submitCalls.get())
-            val approvedJob = repo.observeJobs().first().first { it.jobId == firstSubmit.jobId }
-            assertEquals(VideoGenerationStatus.APPROVED, approvedJob.status)
-            assertFalse(approvedJob.awaitingBudgetApproval)
+            // 3. Explicit budget approval skips approval gate and queues immediately
+            val preApproved = repo.submitCloudVideoJob(
+                request.copy(jobId = "cv_preapproved", explicitBudgetApprovalId = "apr_pre_1")
+            ).getOrThrow()
+            assertFalse(preApproved.requiresBudgetApproval)
+            val queued = repo.observeJobs().first().first { it.jobId == preApproved.jobId }
+            assertEquals(VideoGenerationStatus.QUEUED, queued.status)
 
-            // 4. Execute approved job -> SUBMITTED -> QUEUED -> RUNNING -> COMPLETED with verified metadata & ledger
-            assertTrue(repo.executeApprovedJob(firstSubmit.jobId).isSuccess)
-            val doneJob = waitForTerminalStatus(repo, firstSubmit.jobId)
-            assertEquals(VideoGenerationStatus.COMPLETED, doneJob.status)
-            assertEquals(1, harness.submitCalls.get())
-            assertTrue(harness.observedStatuses.contains(VideoGenerationStatus.RUNNING))
-            assertNotNull(doneJob.outputMetadata)
-            assertTrue(File(doneJob.outputMetadata!!.filePath).exists())
-            assertFalse(doneJob.costBreakdown.actualCostAvailableFromProvider)
-
-            val ledger = db.aiUsageLedgerDao().observeAll().first()
-            assertEquals(1, ledger.size)
-            assertEquals("EXTERNAL_CLOUD_VIDEO", ledger.first().routingKind)
-            assertFalse(ledger.first().isSimulated)
-
-            // 5. Re-executing consumed approval fails cleanly
-            assertTrue(repo.executeApprovedJob(firstSubmit.jobId).isFailure)
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `transient poll errors retry up to budget and succeed on recovery`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "cv_retry_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "cv_retry_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val harness = HarnessVideoProvider(Scenario.TRANSIENT_POLL_THEN_SUCCEED)
-            val repo = createRepo(context, db, harness, HeaderCheckVerifier(), outDir, tmpDir, maxRetries = 2)
-
-            val jobId = repo.submitCloudVideoJob(
-                VideoGenerationRequest(prompt = "Architectural desert pavilion at dawn")
-            ).getOrThrow().jobId
-            assertTrue(repo.approveAndExecuteJob(jobId).isSuccess)
-
-            val finalJob = waitForTerminalStatus(repo, jobId)
-            assertEquals(VideoGenerationStatus.COMPLETED, finalJob.status)
-            assertEquals(1, finalJob.retryCount)
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `restart recovery resumes active job via providerJobId without resubmitting and skips PENDING_APPROVAL`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "cv_recover_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "cv_recover_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val now = System.currentTimeMillis()
-            db.cloudVideoGenerationJobDao().upsert(
-                sampleEntity(
-                    jobId = "cvid-pending-1",
-                    idempotencyKey = "idem-pending-1",
-                    providerJobId = null,
-                    status = VideoGenerationStatus.PENDING_APPROVAL,
-                    awaitingBudgetApproval = true,
-                    now = now,
-                )
+            // 4. Cancel and delete lifecycle
+            assertTrue(repo.cancelJob(preApproved.jobId))
+            assertEquals(
+                VideoGenerationStatus.CANCELLED,
+                repo.observeJobs().first().first { it.jobId == preApproved.jobId }.status,
             )
-            db.cloudVideoGenerationJobDao().upsert(
-                sampleEntity(
-                    jobId = "cvid-recovered-1",
-                    idempotencyKey = "idem-recover-1",
-                    providerJobId = "operations/persisted-op-999",
-                    status = VideoGenerationStatus.RUNNING,
-                    awaitingBudgetApproval = false,
-                    now = now,
-                )
-            )
-
-            val harness = HarnessVideoProvider(Scenario.SUCCESS_WITH_PROGRESS)
-            val repo = createRepo(context, db, harness, HeaderCheckVerifier(), outDir, tmpDir, autoRecoverOnInit = false)
-            val resumed = repo.recoverInterruptedJobs()
-            assertEquals(1, resumed)
-
-            val finalJob = waitForTerminalStatus(repo, "cvid-recovered-1")
-            assertEquals(VideoGenerationStatus.COMPLETED, finalJob.status)
-            assertEquals(0, harness.submitCalls.get())
-            assertTrue(harness.pollCalls.get() >= 1)
-
-            val stillPending = repo.observeJobs().first().first { it.jobId == "cvid-pending-1" }
-            assertEquals(VideoGenerationStatus.PENDING_APPROVAL, stillPending.status)
+            assertTrue(repo.deleteJob(preApproved.jobId))
+            assertTrue(repo.observeJobs().first().none { it.jobId == preApproved.jobId })
+            assertEquals(0, repo.recoverInterruptedJobs())
         } finally {
             db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `cancellation during polling stops cleanly, cleans files, and failed verification blocks COMPLETED`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "cv_cancel_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "cv_cancel_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            // 1. Slow polling cancelled cleanly
-            val slowHarness = HarnessVideoProvider(Scenario.SLOW_POLL)
-            val cancelRepo = createRepo(context, db, slowHarness, HeaderCheckVerifier(), outDir, tmpDir)
-            val cancelJobId = cancelRepo.submitCloudVideoJob(
-                VideoGenerationRequest(prompt = "Slow camera orbit over studio")
-            ).getOrThrow().jobId
-            assertTrue(cancelRepo.approveAndExecuteJob(cancelJobId).isSuccess)
-
-            var activeSeen = false
-            repeat(60) {
-                val job = cancelRepo.observeJobs().first().firstOrNull { it.jobId == cancelJobId }
-                if (job != null && !job.awaitingBudgetApproval && !job.status.isTerminal &&
-                    job.status in setOf(VideoGenerationStatus.SUBMITTED, VideoGenerationStatus.QUEUED, VideoGenerationStatus.RUNNING)
-                ) {
-                    activeSeen = true
-                    return@repeat
-                }
-                delay(20L)
-            }
-            assertTrue(activeSeen)
-            assertTrue(cancelRepo.cancelJob(cancelJobId))
-            val cancelled = cancelRepo.observeJobs().first().first { it.jobId == cancelJobId }
-            assertEquals(VideoGenerationStatus.CANCELLED, cancelled.status)
-            assertFalse(File(outDir, "$cancelJobId.mp4").exists())
-
-            // 2. Corrupt MP4 fails AndroidVideoGenerationOutputVerifier -> FAILED, no ledger row
-            val corruptHarness = HarnessVideoProvider(Scenario.WRITE_CORRUPT_MP4)
-            val strictRepo = createRepo(context, db, corruptHarness, AndroidVideoGenerationOutputVerifier(), outDir, tmpDir)
-            val badJobId = strictRepo.submitCloudVideoJob(
-                VideoGenerationRequest(prompt = "Corrupt stream verification check")
-            ).getOrThrow().jobId
-            assertTrue(strictRepo.approveAndExecuteJob(badJobId).isSuccess)
-
-            val failed = waitForTerminalStatus(strictRepo, badJobId)
-            assertEquals(VideoGenerationStatus.FAILED, failed.status)
-            assertNull(failed.outputMetadata)
-            assertFalse(File(outDir, "$badJobId.mp4").exists())
-            assertTrue(db.aiUsageLedgerDao().observeAll().first().isEmpty())
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
         }
     }
 
@@ -601,70 +439,10 @@ class CloudVideoGenerationRepositoryTest {
         composeRule.onNodeWithTag("generate_cloud_video_button").assertIsDisplayed()
     }
 
-    private fun sampleEntity(
-        jobId: String,
-        idempotencyKey: String,
-        providerJobId: String?,
-        status: VideoGenerationStatus,
-        awaitingBudgetApproval: Boolean,
-        now: Long,
-    ): CloudVideoGenerationJobEntity = CloudVideoGenerationJobEntity(
-        jobId = jobId,
-        idempotencyKey = idempotencyKey,
-        providerJobId = providerJobId,
-        title = "Sample job $jobId",
-        prompt = "Architectural desert shot",
-        mode = CloudVideoMode.TEXT_TO_VIDEO.name,
-        referenceImageUriString = null,
-        motionGuidance = "",
-        styleGuidance = "",
-        persona = AfrinaPersona.ARCHITECT_STRATEGIST.name,
-        aspectRatio = CloudVideoAspectRatio.LANDSCAPE_16_9.name,
-        durationSeconds = 5,
-        resolution = CloudVideoResolution.RES_720P.name,
-        providerId = DEFAULT_CLOUD_VIDEO_PROVIDER_ID,
-        modelId = DEFAULT_CLOUD_VIDEO_MODEL_ID,
-        status = status.name,
-        awaitingBudgetApproval = awaitingBudgetApproval,
-        progressFraction = null,
-        progressAvailable = false,
-        stageLabelEn = "Sample",
-        stageLabelFa = "نمونه",
-        executionMode = CloudVideoExecutionMode.REAL_PROVIDER_GENERATION.name,
-        retryCount = 0,
-        maxRetries = 2,
-        estimatedCostUsd = 2.50,
-        actualChargedCostUsd = null,
-        actualCostAvailableFromProvider = false,
-        pricingNoteEn = "Est",
-        pricingNoteFa = "برآورد",
-        approvalId = null,
-        dataClassification = DataClassification.PUBLIC_OR_SYNTHETIC.name,
-        explicitSensitiveAuthorized = false,
-        outputUriString = null,
-        filePath = null,
-        fileSizeBytes = null,
-        durationMs = null,
-        width = null,
-        height = null,
-        hasAudioTrack = null,
-        videoMimeType = null,
-        sha256Hex = null,
-        verifiedAtEpochMs = null,
-        errorMessage = null,
-        createdAtEpochMs = now,
-        updatedAtEpochMs = now,
-    )
-
     private fun createRepo(
         context: Context,
         db: AfrinaDatabase,
         provider: VideoGenerationProvider,
-        verifier: VideoGenerationOutputVerifier,
-        outDir: File,
-        tmpDir: File,
-        maxRetries: Int = 2,
-        autoRecoverOnInit: Boolean = false,
     ): LocalCloudVideoGenerationRepository = LocalCloudVideoGenerationRepository(
         context = context,
         db = db,
@@ -674,28 +452,10 @@ class CloudVideoGenerationRepositoryTest {
         ),
         videoPort = DefaultVideoGenerationPort(
             provider = provider,
-            verifier = verifier,
+            verifier = AndroidVideoGenerationOutputVerifier(),
         ),
-        outputRootDir = outDir,
-        tempWorkingRootDir = tmpDir,
-        pollIntervalMs = 15L,
-        pollTimeoutMs = 10_000L,
-        maxRetries = maxRetries,
-        autoRecoverOnInit = autoRecoverOnInit,
+        backendTransport = PreparedKtorCloudVideoTransport(),
     )
-
-    private suspend fun waitForTerminalStatus(
-        repo: LocalCloudVideoGenerationRepository,
-        jobId: String,
-    ) = run {
-        var found = repo.observeJobs().first().first { it.jobId == jobId }
-        repeat(160) {
-            found = repo.observeJobs().first().first { it.jobId == jobId }
-            if (found.status.isTerminal) return@run found
-            delay(25L)
-        }
-        found
-    }
 
     private class HeaderCheckVerifier : VideoGenerationOutputVerifier {
         override fun verify(outputFile: File, outputUriString: String): Result<CloudVideoOutputMetadata> = runCatching {

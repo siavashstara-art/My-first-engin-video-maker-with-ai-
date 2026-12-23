@@ -39,11 +39,23 @@ enum class ClothingCategory {
 enum class AccessoryKind(val labelEn: String, val labelFa: String) {
     SHOES_AND_BOOTS("Shoes & Boots", "کفش و بوت"),
     WATCHES_AND_JEWELRY("Watches & Jewelry", "ساعت و جواهرات"),
-    SUNGLASSES_AND_OPTICAL("Glasses & Shades", "عینک"),
+    EARRINGS_NECKLACE("Earrings & Necklace", "گوشواره و گردنبند"),
+    SUNGLASSES_AND_OPTICAL("Glasses & Shades", "عینک آفتابی و طبی"),
     CROWN_TIARA_HEADBAND("Crown / Tiara / Band", "تاج و هدبند"),
     GULF_VEIL_MASK("Veil / Masquerade Mask", "نقاب خلیجی / بالماسکه"),
+    PIERCING("Facial & Body Piercings", "پیرسینگ صورت و بدن"),
     DECORATIVE_ACCESSORY("Decorative Accessory", "اکسسوری تزئینی"),
     TEMPORARY_TATTOO("Temporary Tattoo", "تاتو موقت"),
+}
+
+enum class PiercingLocation(val labelEn: String, val labelFa: String) {
+    LIP("Lip", "لب"),
+    CHEEK("Cheek", "گونه"),
+    EYEBROW("Eyebrow", "ابرو"),
+    NOSE("Nose / Septum", "بینی"),
+    EAR_HELIX("Ear / Helix", "گوش"),
+    NAVEL("Navel", "ناف"),
+    CUSTOM("Other Spot", "سایر نقاط"),
 }
 
 enum class EnvironmentSceneKind(
@@ -155,7 +167,10 @@ data class AvatarCustomizationState(
     val makeupStyle: MakeupStylePreset = MakeupStylePreset.NATURAL_DEWY,
     val bodyProportions: BodyProportionsConfig,
     val currentOutfit: WardrobeItem,
+    val customGalleryOutfitUri: String? = null,
     val activeAccessories: Set<AccessoryKind> = emptySet(),
+    val activePiercings: Set<PiercingLocation> = emptySet(),
+    val customPiercingNotes: List<String> = emptyList(),
     val activeTattoos: List<String> = emptyList(),
     val faceBlurEnabled: Boolean = false,
     val facePixelationEnabled: Boolean = false,
@@ -470,12 +485,19 @@ class AvatarCustomizationEngine(
         } else {
             state.activeAccessories.joinToString(", ") { it.labelEn }
         }
+        val piercingParts = state.activePiercings.map { it.labelEn } + state.customPiercingNotes
+        val piercingText = if (piercingParts.isEmpty()) "" else ", piercings: ${piercingParts.joinToString(", ")}"
         val tattooText = if (state.activeTattoos.isEmpty()) "" else ", temporary tattoos: ${state.activeTattoos.joinToString(", ")}"
+        val outfitText = if (!state.customGalleryOutfitUri.isNullOrBlank()) {
+            "custom gallery outfit reference paired with ${state.currentOutfit.nameEn}"
+        } else {
+            "${state.currentOutfit.nameEn} (${state.currentOutfit.description})"
+        }
         return "Photorealistic studio editorial fashion poster featuring ${state.persona.name}, " +
             "skin tone ${state.skinTone.labelEn}, ${state.eyeLensColor.labelEn} eye lenses, " +
             "${state.hairStyle.labelEn} hair in ${state.hairColor.labelEn}, ${state.makeupStyle.labelEn} makeup, " +
-            "wearing ${state.currentOutfit.nameEn} (${state.currentOutfit.description}), " +
-            "accessories: $accText$tattooText, in a ${state.activeEnvironment.labelEn} setting, " +
+            "wearing $outfitText, " +
+            "accessories: $accText$piercingText$tattooText, in a ${state.activeEnvironment.labelEn} setting, " +
             "sharp commercial lighting, consistent facial identity"
     }
 
@@ -490,12 +512,19 @@ class AvatarCustomizationEngine(
         } else {
             state.activeAccessories.joinToString("، ") { it.labelFa }
         }
+        val piercingPartsFa = state.activePiercings.map { it.labelFa } + state.customPiercingNotes
+        val piercingFa = if (piercingPartsFa.isEmpty()) "بدون پیرسینگ" else piercingPartsFa.joinToString("، ")
         val tattooFa = if (state.activeTattoos.isEmpty()) "بدون تاتو" else state.activeTattoos.joinToString("، ")
+        val outfitFa = if (!state.customGalleryOutfitUri.isNullOrBlank()) {
+            "لباس انتخابی از گالری + ${state.currentOutfit.nameFa}"
+        } else {
+            state.currentOutfit.nameFa
+        }
         return buildString {
             appendLine("🎬 سناریو و دکوپاژ کارگردانی تبلیغ ($cleanBrand):")
             appendLine("• مجری آواتار: ${state.persona.name} | پوست: ${state.skinTone.labelFa} | لنز چشم: ${state.eyeLensColor.labelFa}")
-            appendLine("• مو و آرایش: ${state.hairStyle.labelFa} (${state.hairColor.labelFa}) | پوشش: ${state.currentOutfit.nameFa}")
-            appendLine("• اکسسوری و جزئیات: $accessoriesFa | تاتو: $tattooFa | صحنه: ${state.activeEnvironment.labelFa}")
+            appendLine("• مو و آرایش: ${state.hairStyle.labelFa} (${state.hairColor.labelFa}) | پوشش: $outfitFa")
+            appendLine("• اکسسوری و جزئیات: $accessoriesFa | پیرسینگ: $piercingFa | تاتو: $tattooFa | صحنه: ${state.activeEnvironment.labelFa}")
             appendLine("۱) پلان افتتاحیه (۰ تا ۵ ثانیه — کلوزآپ چهره و لنز چشم): «به دنیای حرفه‌ای $cleanBrand خوش آمدید...»")
             appendLine("۲) پلان میانی (۵ تا ۲۰ ثانیه — نمای تمام‌قد و حرکت ${state.animationState.labelFa}): نمایش محصول/خدمت در فضای ${state.activeEnvironment.labelFa} با نورپردازی استودیویی.")
             appendLine("۳) پلان پایانی و CTA (۲۰ تا ۳۰ ثانیه): دعوت به سفارش فوری و اتصال مستقیم به ربات فروش تلگرام و درگاه برند.")
@@ -551,6 +580,46 @@ class AvatarCustomizationEngine(
             val next = state.activeTattoos.filterNot { it == tattooLabel }
             val nextAccessories = if (next.isEmpty()) state.activeAccessories - AccessoryKind.TEMPORARY_TATTOO else state.activeAccessories
             state.copy(activeTattoos = next, activeAccessories = nextAccessories)
+        }
+
+    fun setCustomGalleryOutfit(persona: AfrinaPersona, uriString: String?): AvatarCustomizationState? =
+        updateState(persona) { it.copy(customGalleryOutfitUri = uriString?.takeIf { u -> u.isNotBlank() }) }
+
+    fun togglePiercing(persona: AfrinaPersona, location: PiercingLocation): AvatarCustomizationState? =
+        updateState(persona) { state ->
+            val nextPiercings = if (location in state.activePiercings) {
+                state.activePiercings - location
+            } else {
+                state.activePiercings + location
+            }
+            val nextAccessories = if (nextPiercings.isEmpty() && state.customPiercingNotes.isEmpty()) {
+                state.activeAccessories - AccessoryKind.PIERCING
+            } else {
+                state.activeAccessories + AccessoryKind.PIERCING
+            }
+            state.copy(activePiercings = nextPiercings, activeAccessories = nextAccessories)
+        }
+
+    fun addCustomPiercingNote(persona: AfrinaPersona, note: String): AvatarCustomizationState? {
+        val clean = note.trim()
+        if (clean.isBlank()) return getState(persona)
+        return updateState(persona) { state ->
+            state.copy(
+                activeAccessories = state.activeAccessories + AccessoryKind.PIERCING,
+                customPiercingNotes = (state.customPiercingNotes + clean).distinct(),
+            )
+        }
+    }
+
+    fun removeCustomPiercingNote(persona: AfrinaPersona, note: String): AvatarCustomizationState? =
+        updateState(persona) { state ->
+            val nextNotes = state.customPiercingNotes.filterNot { it == note }
+            val nextAccessories = if (nextNotes.isEmpty() && state.activePiercings.isEmpty()) {
+                state.activeAccessories - AccessoryKind.PIERCING
+            } else {
+                state.activeAccessories
+            }
+            state.copy(customPiercingNotes = nextNotes, activeAccessories = nextAccessories)
         }
 
     fun setPrivacyEffects(persona: AfrinaPersona, blur: Boolean, pixelate: Boolean): AvatarCustomizationState? =
@@ -637,6 +706,7 @@ class AvatarCustomizationEngine(
         beardStyle = beardStyle.name,
         makeupStyle = makeupStyle.name,
         outfitId = currentOutfit.itemId,
+        customGalleryOutfitUri = customGalleryOutfitUri,
         faceBlurEnabled = faceBlurEnabled,
         facePixelationEnabled = facePixelationEnabled,
         activeEnvironment = activeEnvironment.name,
@@ -650,6 +720,8 @@ class AvatarCustomizationEngine(
             muscleToneFactor = bodyProportions.muscleToneFactor,
         ),
         activeAccessories = activeAccessories.map { it.name },
+        activePiercings = activePiercings.map { it.name },
+        customPiercingNotes = customPiercingNotes,
         activeTattoos = activeTattoos,
     )
 
@@ -669,6 +741,9 @@ class AvatarCustomizationEngine(
         val accSet = dto.activeAccessories.mapNotNull { name ->
             runCatching { AccessoryKind.valueOf(name) }.getOrNull()
         }.toSet()
+        val piercingSet = dto.activePiercings.mapNotNull { name ->
+            runCatching { PiercingLocation.valueOf(name) }.getOrNull()
+        }.toSet()
         val outfit = availableWardrobe.firstOrNull { it.itemId == dto.outfitId } ?: base.currentOutfit
 
         return base.copy(
@@ -683,7 +758,10 @@ class AvatarCustomizationEngine(
             makeupStyle = runCatching { MakeupStylePreset.valueOf(dto.makeupStyle) }.getOrDefault(base.makeupStyle),
             bodyProportions = bp,
             currentOutfit = outfit,
+            customGalleryOutfitUri = dto.customGalleryOutfitUri,
             activeAccessories = accSet,
+            activePiercings = piercingSet,
+            customPiercingNotes = dto.customPiercingNotes,
             activeTattoos = dto.activeTattoos,
             faceBlurEnabled = dto.faceBlurEnabled,
             facePixelationEnabled = dto.facePixelationEnabled,
@@ -724,11 +802,14 @@ internal data class AvatarStateJson(
     val beardStyle: String = "",
     val makeupStyle: String = "",
     val outfitId: String = "",
+    val customGalleryOutfitUri: String? = null,
     val faceBlurEnabled: Boolean = false,
     val facePixelationEnabled: Boolean = false,
     val activeEnvironment: String = "",
     val bodyProportions: BodyProportionsJson? = null,
     val activeAccessories: List<String> = emptyList(),
+    val activePiercings: List<String> = emptyList(),
+    val customPiercingNotes: List<String> = emptyList(),
     val activeTattoos: List<String> = emptyList(),
 )
 

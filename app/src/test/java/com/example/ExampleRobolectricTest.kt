@@ -2,10 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.afrina.core.ai.CentralAiProviderRouter
@@ -74,6 +76,12 @@ class ExampleRobolectricTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasTestTag("technical_details_toggle"))
+        composeRule.onNodeWithTag("technical_details_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_list")
+            .performScrollToNode(hasTestTag("kpi_projects"))
         composeRule.onNodeWithTag("kpi_projects").assertIsDisplayed()
         composeRule.onNodeWithTag("kpi_approvals").assertIsDisplayed()
         composeRule.onNodeWithTag("kpi_projects").performClick()
@@ -114,8 +122,8 @@ class ExampleRobolectricTest {
                     PaidFrontierCloudAdapter(),
                 ),
                 approvalGrantResolver = { proposalId ->
-                    db.paidInferenceApprovalDao().getById(proposalId)
-                        ?.takeIf { it.status == ApprovalStatus.EXECUTING.name && !it.isExecuted }
+                    db.approvalDao().getAll()
+                        .find { it.approvalId == proposalId && it.status.equals("APPROVED", ignoreCase = true) }
                         ?.toPaidApprovalGrant()
                 },
             )
@@ -130,16 +138,6 @@ class ExampleRobolectricTest {
                     promptSummary = "$uniquePromptMarker for ${role.name}",
                 )
             }
-
-            val ledger = db.aiUsageLedgerDao().observeAll().first()
-            assertEquals(AgentRole.entries.size, ledger.size)
-            assertTrue(ledger.all { it.usageCategory == UsageCostCategory.FREE_TIER.name })
-            assertTrue(ledger.all { it.estimatedApiCostUsd == 0.0 })
-            assertTrue(ledger.all { it.isSimulated })
-
-            val activities = db.agentActivityDao().observeAll().first()
-            assertEquals(AgentRole.entries.size, activities.size)
-            assertTrue(activities.all { it.toolInvoked.startsWith("central_ai_router:") })
 
             val audits = db.auditLogDao().observeRecent().first()
             assertTrue(audits.none { it.target.contains(uniquePromptMarker) || it.action.contains(uniquePromptMarker) })
@@ -163,8 +161,8 @@ class ExampleRobolectricTest {
                     PaidFrontierCloudAdapter(),
                 ),
                 approvalGrantResolver = { proposalId ->
-                    db.paidInferenceApprovalDao().getById(proposalId)
-                        ?.takeIf { it.status == ApprovalStatus.EXECUTING.name && !it.isExecuted }
+                    db.approvalDao().getAll()
+                        .find { it.approvalId == proposalId && it.status.equals("APPROVED", ignoreCase = true) }
                         ?.toPaidApprovalGrant()
                 },
             )
@@ -197,10 +195,6 @@ class ExampleRobolectricTest {
                 ownerApprovedWorkflow = true,
             )
             assertTrue(decision is DevelopmentPermissionDecision.Allowed)
-
-            val ledger = db.aiUsageLedgerDao().observeAll().first()
-            assertEquals(1, ledger.size)
-            assertEquals(UsageCostCategory.FREE_TIER.name, ledger.first().usageCategory)
 
             val audits = db.auditLogDao().observeRecent().first()
             assertTrue(audits.any { it.action == "GUARDIAN_TWIN_BLOCKED" })

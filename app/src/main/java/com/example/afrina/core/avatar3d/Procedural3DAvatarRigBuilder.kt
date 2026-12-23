@@ -7,6 +7,7 @@ import com.example.afrina.core.avatar.BeardStylePreset
 import com.example.afrina.core.avatar.BodyProportionsConfig
 import com.example.afrina.core.avatar.ClothingCategory
 import com.example.afrina.core.avatar.HairStylePreset
+import com.example.afrina.core.avatar.PiercingLocation
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -296,16 +297,7 @@ object Procedural3DAvatarRigBuilder {
                 baseColorRgb = state.currentOutfit.accentColorRgb,
             )
         }
-        if (AccessoryKind.WATCHES_AND_JEWELRY in acc) {
-            map["watch"] = createCylinder(
-                name = "watch",
-                radiusTop = 0.044f,
-                radiusBottom = 0.044f,
-                height = 0.028f,
-                segments = 12,
-                offsetY = -0.23f,
-                baseColorRgb = 0xE5C158,
-            )
+        if (AccessoryKind.WATCHES_AND_JEWELRY in acc || AccessoryKind.EARRINGS_NECKLACE in acc) {
             map["necklace"] = createCylinder(
                 name = "necklace",
                 radiusTop = 0.066f,
@@ -316,7 +308,101 @@ object Procedural3DAvatarRigBuilder {
                 baseColorRgb = 0xFFD700,
             )
         }
+        if (AccessoryKind.WATCHES_AND_JEWELRY in acc) {
+            map["watch"] = createCylinder(
+                name = "watch",
+                radiusTop = 0.044f,
+                radiusBottom = 0.044f,
+                height = 0.028f,
+                segments = 12,
+                offsetY = -0.23f,
+                baseColorRgb = 0xE5C158,
+            )
+        }
+        if (AccessoryKind.EARRINGS_NECKLACE in acc) {
+            map["earring_l"] = createShiftedBox(
+                name = "earring_l",
+                wx = 0.014f, hy = 0.032f, dz = 0.014f,
+                offsetX = -0.106f, offsetY = 0.118f, offsetZ = 0.004f,
+                baseColorRgb = 0xFFD700,
+            )
+            map["earring_r"] = createShiftedBox(
+                name = "earring_r",
+                wx = 0.014f, hy = 0.032f, dz = 0.014f,
+                offsetX = 0.106f, offsetY = 0.118f, offsetZ = 0.004f,
+                baseColorRgb = 0xFFD700,
+            )
+        }
+        if (PiercingLocation.LIP in state.activePiercings) {
+            map["piercing_lip"] = createShiftedBox(
+                name = "piercing_lip",
+                wx = 0.012f, hy = 0.012f, dz = 0.012f,
+                offsetX = 0.018f, offsetY = 0.082f, offsetZ = 0.111f,
+                baseColorRgb = 0xE8EEF5,
+            )
+        }
+        if (PiercingLocation.CHEEK in state.activePiercings) {
+            map["piercing_cheek"] = createShiftedBox(
+                name = "piercing_cheek",
+                wx = 0.012f, hy = 0.012f, dz = 0.012f,
+                offsetX = 0.068f, offsetY = 0.112f, offsetZ = 0.086f,
+                baseColorRgb = 0xFFE680,
+            )
+        }
+        if (PiercingLocation.EYEBROW in state.activePiercings) {
+            map["piercing_eyebrow"] = createShiftedBox(
+                name = "piercing_eyebrow",
+                wx = 0.011f, hy = 0.014f, dz = 0.011f,
+                offsetX = 0.056f, offsetY = 0.174f, offsetZ = 0.098f,
+                baseColorRgb = 0xE8EEF5,
+            )
+        }
+        if (PiercingLocation.NOSE in state.activePiercings) {
+            map["piercing_nose"] = createShiftedBox(
+                name = "piercing_nose",
+                wx = 0.012f, hy = 0.012f, dz = 0.012f,
+                offsetX = 0.014f, offsetY = 0.118f, offsetZ = 0.115f,
+                baseColorRgb = 0xFFD700,
+            )
+        }
+        if (PiercingLocation.EAR_HELIX in state.activePiercings) {
+            map["piercing_ear_helix"] = createShiftedBox(
+                name = "piercing_ear_helix",
+                wx = 0.012f, hy = 0.012f, dz = 0.012f,
+                offsetX = -0.107f, offsetY = 0.156f, offsetZ = -0.008f,
+                baseColorRgb = 0xE8EEF5,
+            )
+        }
+        if (PiercingLocation.NAVEL in state.activePiercings) {
+            map["piercing_navel"] = createShiftedBox(
+                name = "piercing_navel",
+                wx = 0.014f, hy = 0.014f, dz = 0.012f,
+                offsetX = 0f, offsetY = 0.105f, offsetZ = 0.092f * state.bodyProportions.waistFactor.toFloat(),
+                baseColorRgb = 0xFFD700,
+            )
+        }
         return map
+    }
+
+    private fun createShiftedBox(
+        name: String,
+        wx: Float,
+        hy: Float,
+        dz: Float,
+        offsetX: Float,
+        offsetY: Float,
+        offsetZ: Float,
+        baseColorRgb: Int,
+    ): MeshGeometry3D {
+        return createBox(name, wx, hy, dz, offsetY = offsetY, offsetZ = offsetZ, baseColorRgb = baseColorRgb).let { mesh ->
+            val shifted = mesh.positions.copyOf()
+            var i = 0
+            while (i < shifted.size) {
+                shifted[i] += offsetX
+                i += 3
+            }
+            mesh.copy(positions = shifted)
+        }
     }
 
     fun buildEyeIrisMeshes(state: AvatarCustomizationState): Pair<MeshGeometry3D, MeshGeometry3D> {
@@ -368,6 +454,78 @@ object Procedural3DAvatarRigBuilder {
             offsetY = 0.36f,
             offsetZ = 0.128f,
             baseColorRgb = 0xE5C158,
+        )
+    }
+
+    data class FacialExpressionMeshes(
+        val nose: MeshGeometry3D,
+        val mouthCavity: MeshGeometry3D,
+        val upperLip: MeshGeometry3D,
+        val lowerLip: MeshGeometry3D,
+        val eyelidL: MeshGeometry3D,
+        val eyelidR: MeshGeometry3D,
+        val eyebrowL: MeshGeometry3D,
+        val eyebrowR: MeshGeometry3D,
+    )
+
+    fun buildFacialExpressionMeshes(state: AvatarCustomizationState): FacialExpressionMeshes {
+        val skinColor = state.skinTone.colorRgb
+        val browColor = state.hairColor.colorRgb
+        val lipColor = when (state.makeupStyle) {
+            com.example.afrina.core.avatar.MakeupStylePreset.SOFT_ROSE -> 0xD46A7E
+            com.example.afrina.core.avatar.MakeupStylePreset.WARM_GLAM -> 0xB84A4A
+            com.example.afrina.core.avatar.MakeupStylePreset.CLASSIC_EDITORIAL -> 0x9E2A3B
+            com.example.afrina.core.avatar.MakeupStylePreset.NATURAL_DEWY -> 0xC67B78
+        }
+        return FacialExpressionMeshes(
+            nose = createShiftedBox(
+                name = "nose",
+                wx = 0.020f, hy = 0.030f, dz = 0.022f,
+                offsetX = 0f, offsetY = 0.122f, offsetZ = 0.111f,
+                baseColorRgb = skinColor,
+            ),
+            mouthCavity = createShiftedBox(
+                name = "mouth_cavity",
+                wx = 0.044f, hy = 0.014f, dz = 0.010f,
+                offsetX = 0f, offsetY = 0.086f, offsetZ = 0.104f,
+                baseColorRgb = 0x2B0B10,
+            ),
+            upperLip = createShiftedBox(
+                name = "upper_lip",
+                wx = 0.048f, hy = 0.0085f, dz = 0.014f,
+                offsetX = 0f, offsetY = 0.091f, offsetZ = 0.109f,
+                baseColorRgb = lipColor,
+            ),
+            lowerLip = createShiftedBox(
+                name = "lower_lip",
+                wx = 0.044f, hy = 0.009f, dz = 0.014f,
+                offsetX = 0f, offsetY = 0.081f, offsetZ = 0.108f,
+                baseColorRgb = lipColor,
+            ),
+            eyelidL = createShiftedBox(
+                name = "eyelid_l",
+                wx = 0.028f, hy = 0.022f, dz = 0.016f,
+                offsetX = -0.036f, offsetY = 0.149f, offsetZ = 0.111f,
+                baseColorRgb = skinColor,
+            ),
+            eyelidR = createShiftedBox(
+                name = "eyelid_r",
+                wx = 0.028f, hy = 0.022f, dz = 0.016f,
+                offsetX = 0.036f, offsetY = 0.149f, offsetZ = 0.111f,
+                baseColorRgb = skinColor,
+            ),
+            eyebrowL = createShiftedBox(
+                name = "eyebrow_l",
+                wx = 0.032f, hy = 0.007f, dz = 0.012f,
+                offsetX = -0.036f, offsetY = 0.172f, offsetZ = 0.106f,
+                baseColorRgb = browColor,
+            ),
+            eyebrowR = createShiftedBox(
+                name = "eyebrow_r",
+                wx = 0.032f, hy = 0.007f, dz = 0.012f,
+                offsetX = 0.036f, offsetY = 0.172f, offsetZ = 0.106f,
+                baseColorRgb = browColor,
+            ),
         )
     }
 

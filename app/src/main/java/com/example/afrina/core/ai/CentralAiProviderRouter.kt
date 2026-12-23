@@ -380,6 +380,10 @@ class CentralAiProviderRouter(
                         ProviderTier.PAID_CLOUD -> 2
                     }
                 },
+                // 1b. Always prefer real Firebase AI Logic over simulated proxy adapters
+                { (adapter, _) ->
+                    if (adapter.providerId == "firebase-ai-logic-real") 0 else 1
+                },
                 // 2. For simple tasks, avoid burning scarce high-tier reasoning models when a lighter model suffices
                 { (_, model) ->
                     if (request.complexity == TaskComplexity.SIMPLE) model.maxComplexity.ordinal else 0

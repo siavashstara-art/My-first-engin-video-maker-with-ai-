@@ -3,11 +3,13 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.afrina.core.avatar.AvatarCustomizationEngine
-import com.example.afrina.core.avatar.AvatarPosterGenerator
+import com.example.afrina.core.avatar.AvatarPosterExporter
 import com.example.afrina.core.avatar.ClothingCategory
 import com.example.afrina.core.avatar.InMemoryAvatarPersistenceStore
+import com.example.afrina.core.avatar.PosterExportFormat
 import com.example.afrina.core.avatar3d.Procedural3DAvatarRigBuilder
 import com.example.afrina.core.model.AfrinaPersona
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -15,7 +17,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class NafasWardrobeAndPosterTest {
@@ -49,25 +50,25 @@ class NafasWardrobeAndPosterTest {
     }
 
     @Test
-    fun `poster generator creates real high-resolution PNG file in Nafas active outfit`() {
+    fun `poster exporter creates real high-resolution PNG file in Nafas active outfit`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = AvatarCustomizationEngine(InMemoryAvatarPersistenceStore())
         val abaya = engine.availableWardrobe.first { it.itemId == "w-abaya" }
         val state = engine.setOutfit(AfrinaPersona.NAFAS, abaya)!!
 
-        val result = AvatarPosterGenerator.generatePosterPng(
+        val result = AvatarPosterExporter.exportPosterPng(
             context = context,
             state = state,
-            customHeadline = "کالکشن جدید عبایه عربی",
-            widthPx = 540,
-            heightPx = 800,
+            brandOrHeadline = "کالکشن جدید عبایه عربی",
+            subtitleOrCta = "سفارش آنلاین",
+            format = PosterExportFormat.STORY_9_16,
         )
         assertTrue(result.isSuccess)
         val poster = result.getOrThrow()
-        val file = File(poster.filePath)
-        assertTrue("Expected generated poster PNG to exist", file.exists())
-        assertTrue("Expected non-trivial PNG size", file.length() > 2_000L)
-        assertEquals("عبایه کلاسیک", poster.outfitNameFa)
-        file.delete()
+        assertTrue("Expected generated poster PNG to exist", poster.file.exists())
+        assertTrue("Expected non-trivial PNG size", poster.file.length() > 2_000L)
+        assertEquals(1080, poster.widthPx)
+        assertEquals(1920, poster.heightPx)
+        poster.file.delete()
     }
 }

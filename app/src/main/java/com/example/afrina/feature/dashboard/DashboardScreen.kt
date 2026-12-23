@@ -63,6 +63,15 @@ import com.example.afrina.core.model.PipelineStatus
 import com.example.afrina.core.model.ProjectHealthStatus
 import com.example.afrina.core.model.TaskStatus
 
+import com.example.afrina.core.avatar.AvatarCustomizationEngine
+import com.example.afrina.core.domain.VaultTransportSecretProvider
+import com.example.afrina.core.voice.AndroidTextToSpeechOutputPort
+import com.example.afrina.feature.avatar3d.MagicFlow60sSheet
+import android.net.Uri
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+
 @Composable
 fun DashboardScreen(
     uiState: DashboardUiState,
@@ -71,6 +80,12 @@ fun DashboardScreen(
     onNavigateAgents: () -> Unit,
     onNavigatePipelines: () -> Unit,
     onNavigateAvatar3D: () -> Unit = {},
+    onNavigateVideoStudio: () -> Unit = {},
+    onNavigateCodingStudio: () -> Unit = {},
+    onSendPosterToVideo: (Uri) -> Unit = {},
+    avatarCustomizationEngine: AvatarCustomizationEngine? = null,
+    ttsOutputPort: AndroidTextToSpeechOutputPort? = null,
+    vaultSecretProvider: VaultTransportSecretProvider? = null,
     modifier: Modifier = Modifier,
     onMicPermissionResult: (Boolean) -> Unit = {},
     onStartVoiceListening: () -> Unit = {},
@@ -91,8 +106,12 @@ fun DashboardScreen(
     val strings = LocalAfrinaStrings.current
     val isFa = LocalAppLanguage.current == AppLanguage.PERSIAN
     var showTechnicalDetails by remember { mutableStateOf(false) }
+    var showMagicFlowSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("dashboard_list"),
@@ -110,7 +129,7 @@ fun DashboardScreen(
             )
         }
 
-        // 2. Voice-First Executive Assistant (Mic + RECORD_AUDIO permission + Barge-In + Text fallback)
+        // 2. Voice-First Executive Assistant (with RED simulated fallback warning badge)
         item {
             VoiceFirstAssistantCard(
                 uiState = uiState,
@@ -121,6 +140,62 @@ fun DashboardScreen(
                 onSubmitTextCommand = onSubmitTextCommand,
             )
         }
+
+        // 3. Clean Flagship Quick-Launch Grid (Working Features Only)
+        item {
+            FlagshipQuickLaunchGrid(
+                isFa = isFa,
+                onOpenMagicFlow = { showMagicFlowSheet = true },
+                onOpenLive3DCall = onNavigateAvatar3D,
+                onOpenCodingStudio = onNavigateCodingStudio,
+                onScrollToHealthCheck = {
+                    scope.launch { listState.animateScrollToItem(3) }
+                },
+            )
+        }
+
+        // 4. One-Tap Real System Health Check
+        item {
+            RealSystemHealthCheckCard(
+                isFa = isFa,
+                isFounderVerified = uiState.gatewaySnapshot.isFounderVerified,
+                ttsOutputPort = ttsOutputPort,
+                vaultSecretProvider = vaultSecretProvider,
+            )
+        }
+
+        // 5. Secondary Tools, Guides, KPIs, Diagnostics & Projects (kept collapsed for a calm Home screen)
+        item {
+            OutlinedButton(
+                onClick = { showTechnicalDetails = !showTechnicalDetails },
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("technical_details_toggle"),
+            ) {
+                Icon(
+                    imageVector = if (showTechnicalDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = "Toggle secondary tools and technical details",
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (showTechnicalDetails) {
+                        "بستن امکانات فرعی و جزئیات فنی"
+                    } else {
+                        "امکانات فرعی، راهنما و جزئیات فنی"
+                    }
+                )
+            }
+        }
+
+        if (showTechnicalDetails) {
+            item {
+                WorkingFeaturesGamifiedGuideCard(
+                    onNavigateContentFactory = onNavigateVideoStudio,
+                    onNavigateAvatar3D = onNavigateAvatar3D,
+                )
+            }
 
         // 3. Primary KPI Metrics (Row 1: Projects & Pending Approvals, Row 2: Open Tasks & Sandboxes)
         item {
@@ -268,32 +343,7 @@ fun DashboardScreen(
             }
         }
 
-        // 8. Collapsible Technical Details Section (keeps primary Founder Home clean)
-        item {
-            OutlinedButton(
-                onClick = { showTechnicalDetails = !showTechnicalDetails },
-                modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("technical_details_toggle"),
-            ) {
-                Icon(
-                    imageVector = if (showTechnicalDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = "Toggle technical details",
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (showTechnicalDetails) {
-                        "بستن جزئیات فنی و تله‌متری"
-                    } else {
-                        "نمایش جزئیات فنی / Technical Details"
-                    }
-                )
-            }
-        }
-
-        if (showTechnicalDetails) {
+        // 8. Detailed Telemetry & Tasks (inside expanded secondary tools)
             item {
                 AnimatedVisibility(visible = true) {
                     Column(
@@ -447,6 +497,16 @@ fun DashboardScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    if (showMagicFlowSheet && avatarCustomizationEngine != null) {
+        MagicFlow60sSheet(
+            isFa = isFa,
+            engine = avatarCustomizationEngine,
+            onDismiss = { showMagicFlowSheet = false },
+            onOpen3DStudio = onNavigateAvatar3D,
+            onSendPosterToVideo = onSendPosterToVideo,
+        )
     }
 }
 

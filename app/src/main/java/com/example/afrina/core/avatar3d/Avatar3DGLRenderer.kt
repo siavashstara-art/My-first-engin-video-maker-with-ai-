@@ -1,5 +1,6 @@
 package com.example.afrina.core.avatar3d
 
+import android.graphics.Bitmap
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -12,6 +13,7 @@ import com.example.afrina.core.model.AfrinaPersona
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.nio.IntBuffer
 import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -57,6 +59,34 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
     @Volatile
     private var cameraTargetY: Float = 0.92f
 
+    @Volatile
+    private var viewportWidth: Int = 1
+
+    @Volatile
+    private var viewportHeight: Int = 1
+
+    @Volatile
+    private var pendingSnapshotCallback: ((Bitmap?) -> Unit)? = null
+
+    @Volatile
+    private var isSpeakingLive: Boolean = false
+
+    @Volatile
+    private var liveVoiceEnergy: Float = 0.8f
+
+    @Volatile
+    private var lastMouthOpenness: Float = 0f
+
+    fun setSpeakingState(speaking: Boolean, energy: Float = 0.8f) {
+        isSpeakingLive = speaking
+        liveVoiceEnergy = energy.coerceIn(0.25f, 1.0f)
+        if (!speaking) {
+            lastMouthOpenness = 0f
+        }
+    }
+
+    fun getCurrentMouthOpenness(): Float = lastMouthOpenness
+
     private var programId: Int = 0
     private var aPositionLoc: Int = -1
     private var aNormalLoc: Int = -1
@@ -89,6 +119,14 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         val head: CachedMeshBuffers,
         val leftIris: CachedMeshBuffers,
         val rightIris: CachedMeshBuffers,
+        val nose: CachedMeshBuffers,
+        val mouthCavity: CachedMeshBuffers,
+        val upperLip: CachedMeshBuffers,
+        val lowerLip: CachedMeshBuffers,
+        val eyelidL: CachedMeshBuffers,
+        val eyelidR: CachedMeshBuffers,
+        val eyebrowL: CachedMeshBuffers,
+        val eyebrowR: CachedMeshBuffers,
         val hair: CachedMeshBuffers,
         val beard: CachedMeshBuffers?,
         val neck: CachedMeshBuffers,
@@ -158,6 +196,42 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         }
     }
 
+    /**
+     * Captures the next rendered OpenGL ES frame as a real Android Bitmap on the GL thread.
+     */
+    fun requestSnapshot(onCaptured: (Bitmap?) -> Unit) {
+        pendingSnapshotCallback = onCaptured
+    }
+
+    private fun captureCurrentFramebuffer(): Bitmap? {
+        val w = viewportWidth
+        val h = viewportHeight
+        if (w <= 1 || h <= 1) return null
+        return runCatching {
+            val raw = IntArray(w * h)
+            val buffer = IntBuffer.wrap(raw)
+            buffer.position(0)
+            GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, 1)
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+
+            val flipped = IntArray(w * h)
+            for (row in 0 until h) {
+                val srcOffset = row * w
+                val dstOffset = (h - 1 - row) * w
+                for (col in 0 until w) {
+                    val rgba = raw[srcOffset + col]
+                    // Convert GL RGBA (little-endian ABGR in Int) to Android ARGB_8888
+                    val r = rgba and 0xFF
+                    val g = (rgba shr 8) and 0xFF
+                    val b = (rgba shr 16) and 0xFF
+                    val a = (rgba shr 24) and 0xFF
+                    flipped[dstOffset + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            Bitmap.createBitmap(flipped, w, h, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
@@ -187,8 +261,10 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        GLES20.glViewport(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
-        val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
+        viewportWidth = width.coerceAtLeast(1)
+        viewportHeight = height.coerceAtLeast(1)
+        GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
+        val aspect = viewportWidth.toFloat() / viewportHeight.toFloat()
         Matrix.perspectiveM(projectionMatrix, 0, 42f, aspect, 0.1f, 30f)
     }
 
@@ -231,10 +307,7 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         val glb = loadedGlbPreview
         if (inspectLoadedGlb && glb != null) {
             drawLoadedGlbModel(glb, state, elapsedSec)
-            return
-        }
-
-        if (multiPersonaScene && allPersonaStates.isNotEmpty()) {
+        } else if (multiPersonaScene && allPersonaStates.isNotEmpty()) {
             val offsets = mapOf(
                 AfrinaPersona.AVA to -0.92f,
                 AfrinaPersona.NAFAS to 0.0f,
@@ -246,6 +319,12 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
             }
         } else {
             drawAvatarRig(state, elapsedSec, rootOffsetX = 0f)
+        }
+
+        val snapshotCb = pendingSnapshotCallback
+        if (snapshotCb != null) {
+            pendingSnapshotCallback = null
+            snapshotCb(captureCurrentFramebuffer())
         }
     }
 
@@ -304,22 +383,96 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         drawMeshWithMatrix(rig.outfitAccentSash, torsoMat, shadingMode, 0)
         rig.decorativeBrooch?.let { drawMeshWithMatrix(it, torsoMat, shadingMode, 0) }
         rig.accessories["necklace"]?.let { drawMeshWithMatrix(it, torsoMat, shadingMode, 0) }
+        rig.accessories["piercing_navel"]?.let { drawMeshWithMatrix(it, torsoMat, shadingMode, 0) }
+
+        // Compute real-time lip-sync & periodic eye blink
+        val speaking = isSpeakingLive && state.persona == (primaryState?.persona ?: state.persona)
+        val mouthOpenness = if (speaking) {
+            val s1 = (sin(elapsedSec * 15.2f) * 0.5f + 0.5f)
+            val s2 = (sin(elapsedSec * 8.7f + 0.8f) * 0.5f + 0.5f)
+            val s3 = (cos(elapsedSec * 21.4f) * 0.5f + 0.5f)
+            ((s1 * 0.5f + s2 * 0.35f + s3 * 0.15f) * liveVoiceEnergy).coerceIn(0.08f, 1.0f)
+        } else {
+            0f
+        }
+        if (speaking) {
+            lastMouthOpenness = mouthOpenness
+        }
+        val blinkPhase = elapsedSec % 3.6f
+        val blinkScaleY = if (blinkPhase in 3.44f..3.58f) {
+            val p = (blinkPhase - 3.44f) / 0.14f
+            sin(p * Math.PI).toFloat().coerceIn(0.05f, 1.0f)
+        } else {
+            0.05f
+        }
+        val talkHeadNod = if (speaking) sin(elapsedSec * 5.2f) * 3.8f * liveVoiceEnergy else 0f
+        val talkHeadTurn = if (speaking) sin(elapsedSec * 2.4f) * 4.5f else 0f
+        val browLiftY = if (speaking) mouthOpenness * 0.008f else 0f
 
         // Neck + Head + Hair + Beard + Head Accessories
         val headMat = FloatArray(16)
         System.arraycopy(torsoMat, 0, headMat, 0, 16)
         Matrix.translateM(headMat, 0, 0f, 0.49f, 0f)
-        Matrix.rotateM(headMat, 0, pose.headTurnYDeg, 0f, 1f, 0f)
-        Matrix.rotateM(headMat, 0, pose.headNodXDeg, 1f, 0f, 0f)
+        Matrix.rotateM(headMat, 0, pose.headTurnYDeg + talkHeadTurn, 0f, 1f, 0f)
+        Matrix.rotateM(headMat, 0, pose.headNodXDeg + talkHeadNod, 1f, 0f, 0f)
         drawMeshWithMatrix(rig.neck, headMat, shadingMode, 0)
         drawMeshWithMatrix(rig.head, headMat, shadingMode, facePrivacyMode)
+        drawMeshWithMatrix(rig.nose, headMat, shadingMode, facePrivacyMode)
         drawMeshWithMatrix(rig.leftIris, headMat, shadingMode, facePrivacyMode)
         drawMeshWithMatrix(rig.rightIris, headMat, shadingMode, facePrivacyMode)
+
+        // Blinking eyelids scaled vertically around iris center (y = 0.149f)
+        if (blinkScaleY > 0.12f) {
+            val lidMat = FloatArray(16)
+            System.arraycopy(headMat, 0, lidMat, 0, 16)
+            Matrix.translateM(lidMat, 0, 0f, 0.156f, 0f)
+            Matrix.scaleM(lidMat, 0, 1f, blinkScaleY, 1f)
+            Matrix.translateM(lidMat, 0, 0f, -0.156f, 0f)
+            drawMeshWithMatrix(rig.eyelidL, lidMat, shadingMode, facePrivacyMode)
+            drawMeshWithMatrix(rig.eyelidR, lidMat, shadingMode, facePrivacyMode)
+        }
+
+        // Expressive eyebrows
+        val browMat = FloatArray(16)
+        System.arraycopy(headMat, 0, browMat, 0, 16)
+        Matrix.translateM(browMat, 0, 0f, browLiftY, 0f)
+        drawMeshWithMatrix(rig.eyebrowL, browMat, shadingMode, facePrivacyMode)
+        drawMeshWithMatrix(rig.eyebrowR, browMat, shadingMode, facePrivacyMode)
+
+        // Real-time lip-synced mouth cavity & animated upper/lower lips
+        val cavityMat = FloatArray(16)
+        System.arraycopy(headMat, 0, cavityMat, 0, 16)
+        Matrix.translateM(cavityMat, 0, 0f, 0.086f, 0f)
+        Matrix.scaleM(cavityMat, 0, 0.85f + mouthOpenness * 0.25f, 0.12f + mouthOpenness * 1.45f, 1f)
+        Matrix.translateM(cavityMat, 0, 0f, -0.086f, 0f)
+        drawMeshWithMatrix(rig.mouthCavity, cavityMat, shadingMode, facePrivacyMode)
+
+        val upperLipMat = FloatArray(16)
+        System.arraycopy(headMat, 0, upperLipMat, 0, 16)
+        Matrix.translateM(upperLipMat, 0, 0f, mouthOpenness * 0.0045f, 0f)
+        drawMeshWithMatrix(rig.upperLip, upperLipMat, shadingMode, facePrivacyMode)
+
+        val lowerLipMat = FloatArray(16)
+        System.arraycopy(headMat, 0, lowerLipMat, 0, 16)
+        Matrix.translateM(lowerLipMat, 0, 0f, -mouthOpenness * 0.017f, -mouthOpenness * 0.002f)
+        drawMeshWithMatrix(rig.lowerLip, lowerLipMat, shadingMode, facePrivacyMode)
+
         drawMeshWithMatrix(rig.hair, headMat, shadingMode, facePrivacyMode)
         rig.beard?.let { drawMeshWithMatrix(it, headMat, shadingMode, facePrivacyMode) }
         rig.accessories["crown"]?.let { drawMeshWithMatrix(it, headMat, shadingMode, 0) }
         rig.accessories["glasses"]?.let { drawMeshWithMatrix(it, headMat, shadingMode, facePrivacyMode) }
         rig.accessories["veil_mask"]?.let { drawMeshWithMatrix(it, headMat, shadingMode, 0) }
+        listOf(
+            "earring_l",
+            "earring_r",
+            "piercing_lip",
+            "piercing_cheek",
+            "piercing_eyebrow",
+            "piercing_nose",
+            "piercing_ear_helix",
+        ).forEach { key ->
+            rig.accessories[key]?.let { drawMeshWithMatrix(it, headMat, shadingMode, 0) }
+        }
 
         val shoulderX = 0.21f * state.bodyProportions.shoulderWidthFactor.toFloat()
 
@@ -406,12 +559,21 @@ class Avatar3DGLRenderer : GLSurfaceView.Renderer {
         val hasTattoo = AccessoryKind.TEMPORARY_TATTOO in state.activeAccessories || state.activeTattoos.isNotEmpty()
 
         val (leftIrisMesh, rightIrisMesh) = Procedural3DAvatarRigBuilder.buildEyeIrisMeshes(state)
+        val faceMeshes = Procedural3DAvatarRigBuilder.buildFacialExpressionMeshes(state)
 
         val rig = CachedAvatarRig(
             stateSnapshot = state,
             head = Procedural3DAvatarRigBuilder.buildHeadMesh(state).copy(baseColorRgb = skinColor).toCachedBuffers(),
             leftIris = leftIrisMesh.toCachedBuffers(),
             rightIris = rightIrisMesh.toCachedBuffers(),
+            nose = faceMeshes.nose.copy(baseColorRgb = skinColor).toCachedBuffers(),
+            mouthCavity = faceMeshes.mouthCavity.toCachedBuffers(),
+            upperLip = faceMeshes.upperLip.toCachedBuffers(),
+            lowerLip = faceMeshes.lowerLip.toCachedBuffers(),
+            eyelidL = faceMeshes.eyelidL.copy(baseColorRgb = skinColor).toCachedBuffers(),
+            eyelidR = faceMeshes.eyelidR.copy(baseColorRgb = skinColor).toCachedBuffers(),
+            eyebrowL = faceMeshes.eyebrowL.toCachedBuffers(),
+            eyebrowR = faceMeshes.eyebrowR.toCachedBuffers(),
             hair = Procedural3DAvatarRigBuilder.buildHairMesh(state).toCachedBuffers(),
             beard = Procedural3DAvatarRigBuilder.buildBeardMesh(state)?.toCachedBuffers(),
             neck = Procedural3DAvatarRigBuilder.buildNeckMesh(state).toCachedBuffers(),

@@ -855,7 +855,7 @@ class PersonaIdentityEngine(
 
         val dbMemories = db.sharedMemoryDao().getForTenant(tenantKey)
         for (memEntity in dbMemories.reversed()) {
-            memoryManager.restoreEntry(memEntity.toDomain())
+            state.memoryManager.restoreEntry(memEntity.toDomain())
         }
 
         val dbConfigs = db.personaIdentityDao().getForTenant(tenantKey)
@@ -1140,7 +1140,7 @@ private fun DigitalTwinCustomizationProfile.toEntity(): DigitalTwinProfileEntity
     approvedVocabularyCsv = approvedVocabulary.joinToString("||"),
     approvedKnowledgeMemoryIdsCsv = approvedKnowledgeMemoryIds.joinToString("||"),
     editablePersonalityJson = null,
-    behaviorNotes = behaviorNotes,
+    behaviorNotes = behaviorNotes.orEmpty(),
     updatedAtEpochMs = updatedAtEpochMs,
 )
 

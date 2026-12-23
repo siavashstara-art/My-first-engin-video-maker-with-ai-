@@ -105,8 +105,8 @@ class AfrinaContainer(context: Context) {
             PaidFrontierCloudAdapter(),
         ),
         approvalGrantResolver = { proposalId ->
-            database.paidInferenceApprovalDao().getById(proposalId)
-                ?.takeIf { it.status == ApprovalStatus.EXECUTING.name && !it.isExecuted }
+            database.approvalDao().getAll()
+                .find { it.approvalId == proposalId && it.status.equals("APPROVED", ignoreCase = true) }
                 ?.toPaidApprovalGrant()
         },
     )

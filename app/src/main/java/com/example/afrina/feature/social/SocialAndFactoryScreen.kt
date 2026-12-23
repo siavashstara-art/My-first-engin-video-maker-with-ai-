@@ -584,7 +584,7 @@ private fun ReelsAndStoryStudioTab(
                         Text(
                             text = "✨ قالب‌های ترند آماده و پیش‌بینی نرخ تعامل (هوش مصنوعی)",
                             style = MaterialTheme.typography.titleSmall,
-                            color = AfrinaPalette.EmeraldNeon
+                            color = AfrinaPalette.ChampagneGold
                         )
                         Text(
                             text = "انتخاب سریع الگوهای پربازدید اینستاگرام و تلگرام با تحلیل هوشمند پیش از انتشار:",
@@ -621,7 +621,7 @@ private fun ReelsAndStoryStudioTab(
                                 val topicText = if (commandInput.isBlank()) "محتوای ویژه اینستاگرام و تلگرام" else commandInput
                                 activeEngagementResult = com.example.afrina.core.factory.EngagementPredictorEngine.analyze(
                                     topic = topicText,
-                                    deliverableType = uiState.selectedDeliverableType,
+                                    deliverableType = uiState.deliverableType,
                                     caption = commandInput,
                                     scriptLength = 45
                                 )
@@ -642,7 +642,7 @@ private fun ReelsAndStoryStudioTab(
                                     .padding(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("امتیاز تعامل: ${result.score}/100 (${result.viralPotentialFa})", style = MaterialTheme.typography.labelLarge, color = AfrinaPalette.EmeraldNeon)
+                                Text("امتیاز تعامل: ${result.score}/100 (${result.viralPotentialFa})", style = MaterialTheme.typography.labelLarge, color = AfrinaPalette.ChampagneGold)
                                 Text("پیش‌بینی بازدید: ${result.predictedReachTier}", style = MaterialTheme.typography.bodySmall)
                                 Text("زمان انتشار طلایی: ${result.bestPostingTimeFa}", style = MaterialTheme.typography.bodySmall)
                                 result.recommendationsFa.forEach { rec ->

@@ -58,6 +58,7 @@ enum class FounderIntentType {
     EXPLAIN_CONCEPT,
     GITHUB_LIST_REPOS,
     GITHUB_DIAGNOSIS,
+    GITHUB_RERUN_WORKFLOW,
     SELF_IMPROVEMENT,
     SENSITIVE_MERGE_OR_RELEASE,
     SERVICE_DIAGNOSTICS,
@@ -287,12 +288,16 @@ class FounderExecutiveAssistant(
                 ("بساز" in text || "منتشر" in text || "انجام" in text || "اصلی" in text || "main" in text) ->
                 FounderIntentType.SENSITIVE_MERGE_OR_RELEASE
 
+            ("دوباره" in text || "مجدد" in text || "rerun" in text || "retry" in text) &&
+                ("بیلد" in text || "build" in text || "workflow" in text || "actions" in text || "ساخت" in text) ->
+                FounderIntentType.GITHUB_RERUN_WORKFLOW
+
             "گیت‌هاب" in text || "گیت هاب" in text || "github" in text || "apk" in text ||
                 "خطا" in text || "actions" in text || "مخزن" in text || "workflow" in text ->
                 FounderIntentType.GITHUB_DIAGNOSIS
 
-            "خودارتقا" in text || "شاخه ایزوله" in text || "بهبود" in text || "اصلاح" in text ||
-                "self-improv" in text || "candidate" in text ->
+            "خودارتقا" in text || "ارتقا" in text || "شاخه ایزوله" in text || "بهبود" in text || "اصلاح" in text ||
+                "pull request" in text || "self-improv" in text || "candidate" in text ->
                 FounderIntentType.SELF_IMPROVEMENT
 
             "فایربیس" in text || "firebase" in text || "گوگل" in text || "ai studio" in text ||
@@ -366,6 +371,7 @@ class FounderExecutiveAssistant(
                 FounderIntentType.EXPLAIN_CONCEPT -> handleConceptExplanation(cleanText, isVoiceInput, now)
                 FounderIntentType.GITHUB_LIST_REPOS -> handleGitHubListRepositories(cleanText, isVoiceInput, now)
                 FounderIntentType.GITHUB_DIAGNOSIS -> handleGitHubDiagnosis(cleanText, repoOwner, repoName, isVoiceInput, now)
+                FounderIntentType.GITHUB_RERUN_WORKFLOW -> handleGitHubRerunLatestWorkflow(cleanText, repoOwner, repoName, isVoiceInput, now)
                 FounderIntentType.SELF_IMPROVEMENT -> handleSelfImprovementCycle(cleanText, isVoiceInput, now)
                 FounderIntentType.SENSITIVE_MERGE_OR_RELEASE -> handleSensitiveMergeOrRelease(cleanText, repoOwner, repoName, isVoiceInput, now)
                 FounderIntentType.SERVICE_DIAGNOSTICS -> handleServiceDiagnostics(cleanText, isVoiceInput, now)
@@ -631,6 +637,79 @@ class FounderExecutiveAssistant(
         )
     }
 
+    private suspend fun handleGitHubRerunLatestWorkflow(
+        userText: String,
+        repoOwner: String,
+        repoName: String,
+        isVoiceInput: Boolean,
+        now: Long,
+    ): AssistantTurnRecord {
+        val runsRes = gitHubAdapter.listLatestWorkflowRuns(repoOwner, repoName)
+        val latestFailed = runsRes.getOrNull()?.firstOrNull {
+            it.conclusion == "failure" || it.conclusion == "timed_out" || it.conclusion == "cancelled"
+        } ?: runsRes.getOrNull()?.firstOrNull()
+
+        if (runsRes.isFailure) {
+            val msg = runsRes.exceptionOrNull()?.message ?: "خطا در خواندن اجرای GitHub Actions."
+            return AssistantTurnRecord(
+                turnId = "at-${UUID.randomUUID().toString().take(8)}",
+                userText = userText,
+                intent = FounderIntentType.GITHUB_RERUN_WORKFLOW,
+                assistantReplyFa = msg,
+                assistantReplyEn = msg,
+                missionStatus = GuidedMissionStatus.NEEDS_FOUNDER_ACTION,
+                personaUsed = AfrinaPersona.BUILDER_ENGINEER,
+                isVoiceInput = isVoiceInput,
+                timestampEpochMs = now,
+            )
+        }
+        if (latestFailed == null) {
+            val msg = "هیچ اجرای GitHub Actions برای $repoOwner/$repoName یافت نشد."
+            return AssistantTurnRecord(
+                turnId = "at-${UUID.randomUUID().toString().take(8)}",
+                userText = userText,
+                intent = FounderIntentType.GITHUB_RERUN_WORKFLOW,
+                assistantReplyFa = msg,
+                assistantReplyEn = msg,
+                missionStatus = GuidedMissionStatus.FAILED,
+                personaUsed = AfrinaPersona.BUILDER_ENGINEER,
+                isVoiceInput = isVoiceInput,
+                timestampEpochMs = now,
+            )
+        }
+        val rerunRes = gitHubAdapter.rerunFailedWorkflow(repoOwner, repoName, latestFailed.id)
+        return rerunRes.fold(
+            onSuccess = {
+                val msg = "اجرای مجدد Workflow شماره #${latestFailed.id} در $repoOwner/$repoName با موفقیت به گیت‌هاب ارسال شد."
+                AssistantTurnRecord(
+                    turnId = "at-${UUID.randomUUID().toString().take(8)}",
+                    userText = userText,
+                    intent = FounderIntentType.GITHUB_RERUN_WORKFLOW,
+                    assistantReplyFa = msg,
+                    assistantReplyEn = "Triggered rerun for workflow run #${latestFailed.id}.",
+                    missionStatus = GuidedMissionStatus.SUCCEEDED,
+                    personaUsed = AfrinaPersona.BUILDER_ENGINEER,
+                    isVoiceInput = isVoiceInput,
+                    timestampEpochMs = now,
+                )
+            },
+            onFailure = { err ->
+                val msg = err.message ?: "خطا در ارسال دستور اجرای مجدد Workflow."
+                AssistantTurnRecord(
+                    turnId = "at-${UUID.randomUUID().toString().take(8)}",
+                    userText = userText,
+                    intent = FounderIntentType.GITHUB_RERUN_WORKFLOW,
+                    assistantReplyFa = msg,
+                    assistantReplyEn = msg,
+                    missionStatus = GuidedMissionStatus.NEEDS_FOUNDER_ACTION,
+                    personaUsed = AfrinaPersona.BUILDER_ENGINEER,
+                    isVoiceInput = isVoiceInput,
+                    timestampEpochMs = now,
+                )
+            },
+        )
+    }
+
     private suspend fun handleSelfImprovementCycle(
         userText: String,
         isVoiceInput: Boolean,
@@ -683,6 +762,7 @@ class FounderExecutiveAssistant(
             append(projectBrief)
             append("چرخه خودارتقایی در محیط ایزوله ثبت شد (شناسه: $candidateId، شاخه: ${candidate?.isolatedBranchName ?: "isolated"}) ")
             append("همراه با اسنپ‌شات بازگشت (${candidate?.rollbackSnapshotId ?: "snap"}). ")
+            append("برای اعمال کد روی شاخه ایزوله و ساخت Pull Request واقعی، از بخش «پروژه‌ها ← استودیو گیت‌هاب و ارتقا» استفاده کنید. ")
             append("ادغام در نسخه اصلی تا اجرای تست‌ها و تأیید صریح شما قفل می‌ماند.")
         }
         return AssistantTurnRecord(

@@ -23,6 +23,7 @@ import com.example.afrina.feature.projects.ProjectsViewModel
 import com.example.afrina.feature.settings.SettingsViewModel
 import com.example.afrina.feature.video.VideoStudioViewModel
 import com.example.afrina.feature.social.SocialAndFactoryViewModel
+import com.example.afrina.feature.coding.NafasCodingStudioViewModel
 import com.example.afrina.navigation.AfrinaRootShell
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 val imageStudioVm: ImageStudioViewModel = viewModel(factory = factory)
                 val cloudVideoStudioVm: CloudVideoStudioViewModel = viewModel(factory = factory)
                 val socialAndFactoryVm: SocialAndFactoryViewModel = viewModel(factory = factory)
+                val codingStudioVm: NafasCodingStudioViewModel = viewModel(factory = factory)
 
                 AfrinaRootShell(
                     dashboardViewModel = dashboardVm,
@@ -63,6 +65,11 @@ class MainActivity : ComponentActivity() {
                     pipelinesViewModel = pipelinesVm,
                     settingsViewModel = settingsVm,
                     avatarCustomizationEngine = container.avatarCustomizationEngine,
+                    codingStudioViewModel = codingStudioVm,
+                    personaRepository = container.personaArchitectureRepository,
+                    speechToTextEngine = container.androidSpeechToTextEngine,
+                    textToSpeechOutputPort = container.androidTextToSpeechOutputPort,
+                    vaultSecretProvider = container.vaultSecretProvider,
                 )
             }
         }
@@ -90,6 +97,9 @@ private class AfrinaViewModelFactory(
 
             ProjectsViewModel::class.java -> ProjectsViewModel(
                 projectRepository = container.projectRepository,
+                gitHubAdapter = container.gitHubExecutionAdapter,
+                strategicRepository = container.strategicGovernanceRepository,
+                personaRepository = container.personaArchitectureRepository,
             ) as T
 
             AgentsViewModel::class.java -> AgentsViewModel(
@@ -137,6 +147,13 @@ private class AfrinaViewModelFactory(
                 context = container.appContext,
                 nafasAiFactoryEngine = container.nafasAiFactoryEngine,
                 nafasSpecialistCoordinator = container.nafasSpecialistCoordinator,
+            ) as T
+
+            NafasCodingStudioViewModel::class.java -> NafasCodingStudioViewModel(
+                appContext = container.appContext,
+                personaRepository = container.personaArchitectureRepository,
+                gitHubAdapter = container.gitHubExecutionAdapter,
+                strategicRepository = container.strategicGovernanceRepository,
             ) as T
 
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

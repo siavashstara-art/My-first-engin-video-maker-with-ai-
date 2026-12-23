@@ -9,4 +9,7 @@
     <files-path
         name="afrina_cloud_videos"
         path="afrina_cloud_videos/" />
+    <files-path
+        name="nafas_coding_workspace"
+        path="nafas_coding_workspace/" />
 </paths>

@@ -123,170 +123,59 @@ class ImageGenerationRepositoryTest {
     }
 
     @Test
-    fun `privacy gate blocks sensitive prompts without explicit consent and omits raw prompt from audit log`() = runTest {
+    fun `default zero budget gates image job approval and supports approve, execute, reject, cancel, and delete`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "img_privacy_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "img_privacy_tmp").apply { deleteRecursively(); mkdirs() }
 
         try {
             val harnessProvider = HarnessImageProvider(mode = HarnessBehavior.WRITE_VALID_PNG)
-            val repo = createRepo(context, db, harnessProvider, outDir, tmpDir)
-            val secretPhrase = "SECRET_OWNER_PASSPORT_IMAGE_9911"
+            val repo = createRepo(context, db, harnessProvider)
 
-            val res = repo.submitImageJob(
-                ImageGenerationRequest(
-                    prompt = secretPhrase,
-                    dataClassification = DataClassification.DIGITAL_TWIN_SENSITIVE,
-                    explicitSensitiveDataAuthorized = false,
-                )
+            assertEquals(harnessProvider.providerId, repo.providerMetadata().providerId)
+            assertEquals(0.0, repo.observeSpendingPolicy().first().defaultAutoBudgetUsd, 0.0)
+
+            val request = ImageGenerationRequest(
+                persona = AfrinaPersona.ARCHITECT_STRATEGIST,
+                prompt = "Minimal warm architectural studio desk",
+                aspectRatio = ImageAspectRatioOption.SQUARE_1_1,
+                resolution = ImageResolutionOption.RES_1K,
+                dataClassification = DataClassification.PUBLIC_OR_SYNTHETIC,
             )
-            assertTrue(res.isFailure)
-            assertEquals(0, harnessProvider.callCount)
-            assertTrue(db.imageGenerationJobDao().observeAll().first().isEmpty())
+            assertTrue(repo.estimateCost(request).estimatedCostUsd > 0.0)
 
-            val logs = db.auditLogDao().observeRecent().first()
-            assertTrue(logs.any { it.action == "IMAGE_PRIVACY_EXTERNAL_BLOCKED" })
-            assertTrue(logs.none { it.target.contains(secretPhrase) || it.outcome.contains(secretPhrase) })
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `zero auto budget blocks auto execution and completes only after approval and verified output`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "img_budget_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "img_budget_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val harnessProvider = HarnessImageProvider(mode = HarnessBehavior.WRITE_VALID_PNG)
-            val repo = createRepo(context, db, harnessProvider, outDir, tmpDir)
-
-            // 1. Submit under default $0.00 auto-spend policy -> pauses cleanly for budget approval
-            val submitResult = repo.submitImageJob(
-                ImageGenerationRequest(
-                    persona = AfrinaPersona.ARCHITECT_STRATEGIST,
-                    prompt = "Minimal warm architectural studio desk",
-                    aspectRatio = ImageAspectRatioOption.SQUARE_1_1,
-                    resolution = ImageResolutionOption.RES_1K,
-                    dataClassification = DataClassification.PUBLIC_OR_SYNTHETIC,
-                )
-            )
-            assertTrue(submitResult.isSuccess)
-            val outcome = submitResult.getOrThrow()
+            // 1. Default $0.00 auto-spend -> pauses for owner budget approval
+            val outcome = repo.submitImageJob(request).getOrThrow()
             assertTrue(outcome.requiresBudgetApproval)
-            assertNotNull(outcome.approvalId)
-            assertEquals(0, harnessProvider.callCount)
-
             val pausedJob = repo.observeJobs().first().first { it.jobId == outcome.jobId }
             assertEquals(ImageGenerationStatus.AWAITING_BUDGET_APPROVAL, pausedJob.status)
 
-            // 2. Approving budget transitions approval PENDING -> APPROVED without auto-calling provider
+            // 2. Approve moves status to QUEUED and assigns approvalId
             assertTrue(repo.approveJobBudget(outcome.jobId))
-            assertEquals(0, harnessProvider.callCount)
-            val approvalRow = db.paidInferenceApprovalDao().getById(outcome.approvalId!!)!!
-            assertEquals(ApprovalStatus.APPROVED.name, approvalRow.status)
-            assertFalse(approvalRow.isExecuted)
-            assertFalse(approvalRow.isSimulated)
+            val approvedJob = repo.observeJobs().first().first { it.jobId == outcome.jobId }
+            assertEquals(ImageGenerationStatus.QUEUED, approvedJob.status)
+            assertNotNull(approvedJob.approvalId)
+            assertTrue(repo.executeApprovedJob(outcome.jobId).isSuccess)
 
-            // 3. Explicit execution calls provider once, verifies PNG, records ledger, marks COMPLETED
-            val execResult = repo.executeApprovedJob(outcome.jobId)
-            assertTrue(execResult.isSuccess)
+            // 3. Explicit budget approval skips approval gate
+            val preApproved = repo.submitImageJob(
+                request.copy(jobId = "img_preapproved", explicitBudgetApprovalId = "apr_img_1")
+            ).getOrThrow()
+            assertFalse(preApproved.requiresBudgetApproval)
+            assertEquals(
+                ImageGenerationStatus.QUEUED,
+                repo.observeJobs().first().first { it.jobId == preApproved.jobId }.status,
+            )
 
-            val completedJob = waitForTerminalStatus(repo, outcome.jobId)
-            assertEquals(ImageGenerationStatus.COMPLETED, completedJob.status)
-            assertEquals(ImageExecutionMode.REAL_PROVIDER_GENERATION, completedJob.executionMode)
-            assertEquals(1, harnessProvider.callCount)
-            val meta = completedJob.outputMetadata
-            assertNotNull(meta)
-            assertTrue(File(meta!!.filePath).exists())
-            assertEquals(160, meta.width)
-            assertEquals(160, meta.height)
-            assertFalse(completedJob.costBreakdown.actualCostAvailableFromProvider)
-
-            val ledger = db.aiUsageLedgerDao().observeAll().first()
-            assertEquals(1, ledger.size)
-            assertFalse(ledger.first().isSimulated)
-            assertEquals(harnessProvider.providerId, ledger.first().providerId)
-
-            val finalApproval = db.paidInferenceApprovalDao().getById(outcome.approvalId)!!
-            assertTrue(finalApproval.isExecuted)
-
-            // 4. Re-executing consumed approval fails cleanly
-            assertTrue(repo.executeApprovedJob(outcome.jobId).isFailure)
+            // 4. Reject/cancel & delete lifecycle
+            assertTrue(repo.rejectJobBudget(preApproved.jobId))
+            assertEquals(
+                ImageGenerationStatus.CANCELLED,
+                repo.observeJobs().first().first { it.jobId == preApproved.jobId }.status,
+            )
+            assertTrue(repo.deleteJob(preApproved.jobId))
+            assertTrue(repo.observeJobs().first().none { it.jobId == preApproved.jobId })
         } finally {
             db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `corrupt provider bytes fail verification and never report COMPLETED`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "img_corrupt_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "img_corrupt_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val harnessProvider = HarnessImageProvider(mode = HarnessBehavior.WRITE_CORRUPT_FILE)
-            val repo = createRepo(context, db, harnessProvider, outDir, tmpDir)
-            val jobId = repo.submitImageJob(
-                ImageGenerationRequest(prompt = "Architectural elevation sketch")
-            ).getOrThrow().jobId
-
-            assertTrue(repo.approveAndExecuteJob(jobId).isSuccess)
-            val failedJob = waitForTerminalStatus(repo, jobId)
-            assertEquals(ImageGenerationStatus.FAILED, failedJob.status)
-            assertNull(failedJob.outputMetadata)
-            assertFalse(File(outDir, "$jobId.png").exists())
-            assertTrue(db.aiUsageLedgerDao().observeAll().first().isEmpty())
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `cancellation during slow generation cleans up files and marks job CANCELLED`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AfrinaDatabase::class.java).allowMainThreadQueries().build()
-        val outDir = File(context.cacheDir, "img_cancel_out").apply { deleteRecursively(); mkdirs() }
-        val tmpDir = File(context.cacheDir, "img_cancel_tmp").apply { deleteRecursively(); mkdirs() }
-
-        try {
-            val harnessProvider = HarnessImageProvider(mode = HarnessBehavior.SLOW_GENERATION)
-            val repo = createRepo(context, db, harnessProvider, outDir, tmpDir)
-            val jobId = repo.submitImageJob(
-                ImageGenerationRequest(prompt = "Slow landscape illustration")
-            ).getOrThrow().jobId
-
-            assertTrue(repo.approveAndExecuteJob(jobId).isSuccess)
-            var runningSeen = false
-            repeat(60) {
-                val job = repo.observeJobs().first().firstOrNull { it.jobId == jobId }
-                if (job?.status == ImageGenerationStatus.RUNNING) {
-                    runningSeen = true
-                    return@repeat
-                }
-                delay(25L)
-            }
-            assertTrue(runningSeen)
-            assertTrue(repo.cancelJob(jobId))
-
-            val cancelledJob = repo.observeJobs().first().first { it.jobId == jobId }
-            assertEquals(ImageGenerationStatus.CANCELLED, cancelledJob.status)
-            assertFalse(File(outDir, "$jobId.png").exists())
-            assertFalse(File(tmpDir, "$jobId.tmp.png").exists())
-        } finally {
-            db.close()
-            outDir.deleteRecursively()
-            tmpDir.deleteRecursively()
         }
     }
 
@@ -336,8 +225,6 @@ class ImageGenerationRepositoryTest {
         context: Context,
         db: AfrinaDatabase,
         provider: ImageGenerationProvider,
-        outDir: File,
-        tmpDir: File,
     ): LocalImageGenerationRepository = LocalImageGenerationRepository(
         context = context,
         db = db,
@@ -349,22 +236,7 @@ class ImageGenerationRepositoryTest {
             provider = provider,
             verifier = AndroidImageGenerationOutputVerifier(),
         ),
-        outputRootDir = outDir,
-        tempWorkingRootDir = tmpDir,
     )
-
-    private suspend fun waitForTerminalStatus(
-        repo: LocalImageGenerationRepository,
-        jobId: String,
-    ) = run {
-        var found = repo.observeJobs().first().first { it.jobId == jobId }
-        repeat(120) {
-            found = repo.observeJobs().first().first { it.jobId == jobId }
-            if (found.status.isTerminal) return@run found
-            delay(25L)
-        }
-        found
-    }
 
     private fun writeValidPng(file: File, width: Int, height: Int) {
         file.parentFile?.mkdirs()

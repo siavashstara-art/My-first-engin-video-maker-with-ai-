@@ -126,6 +126,262 @@ class GitHubExecutionAdapter(
         }
     }
 
+    suspend fun listBranches(
+        owner: String,
+        repo: String,
+    ): Result<List<GitHubBranchDto>> {
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.list_branches",
+                targetResource = "$owner/$repo/branches",
+                level = ExecutionPermissionLevel.LEVEL_1_READ_ANALYZE,
+                requiredScope = GatewayScopes.GITHUB_READ,
+                agentRole = AgentRole.ARCHITECT,
+                summaryEn = "List branches for $owner/$repo",
+                summaryFa = "دریافت شاخه‌های مخزن $owner/$repo",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        return runCatching {
+            val resp = api.listBranches("Bearer $token", owner, repo)
+            if (!resp.isSuccessful) throw IllegalStateException("GitHub API ${resp.code()}: خطا در دریافت شاخه‌ها.")
+            resp.body().orEmpty()
+        }
+    }
+
+    suspend fun listLatestWorkflowRuns(
+        owner: String,
+        repo: String,
+    ): Result<List<GitHubWorkflowRunDto>> {
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.list_workflow_runs",
+                targetResource = "$owner/$repo/actions/runs",
+                level = ExecutionPermissionLevel.LEVEL_1_READ_ANALYZE,
+                requiredScope = GatewayScopes.GITHUB_READ,
+                agentRole = AgentRole.DEBUGGER,
+                summaryEn = "List GitHub Actions runs for $owner/$repo",
+                summaryFa = "دریافت اجرای GitHub Actions برای $owner/$repo",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        return runCatching {
+            val resp = api.listWorkflowRuns("Bearer $token", owner, repo)
+            if (!resp.isSuccessful) throw IllegalStateException("GitHub API ${resp.code()}: خطا در دریافت لیست Workflow.")
+            resp.body()?.workflowRuns.orEmpty()
+        }
+    }
+
+    suspend fun readFileContentText(
+        owner: String,
+        repo: String,
+        filePath: String,
+        ref: String? = null,
+    ): Result<Pair<String, String>> {
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.read_file",
+                targetResource = "$owner/$repo/$filePath",
+                level = ExecutionPermissionLevel.LEVEL_1_READ_ANALYZE,
+                requiredScope = GatewayScopes.GITHUB_READ,
+                agentRole = AgentRole.PROGRAMMER,
+                summaryEn = "Read file $filePath from $owner/$repo",
+                summaryFa = "خواندن فایل $filePath از $owner/$repo",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        return runCatching {
+            val resp = api.getContent("Bearer $token", owner, repo, filePath.trimStart('/'), ref = ref)
+            if (!resp.isSuccessful) throw IllegalStateException("GitHub API ${resp.code()}: فایل '$filePath' یافت نشد یا قابل خواندن نیست.")
+            val body = resp.body() ?: throw IllegalStateException("Empty file response.")
+            val rawBase64 = body.content.orEmpty().replace("\n", "")
+            val decoded = if (rawBase64.isNotBlank()) {
+                String(Base64.decode(rawBase64, Base64.DEFAULT), Charsets.UTF_8)
+            } else ""
+            body.sha to decoded
+        }
+    }
+
+    suspend fun createRepository(
+        name: String,
+        description: String,
+        isPrivate: Boolean = true,
+    ): Result<GitHubRepoDto> {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return Result.failure(IllegalArgumentException("نام ریپازیتوری نمی‌تواند خالی باشد."))
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.create_repository",
+                targetResource = "user/repos/$cleanName",
+                level = ExecutionPermissionLevel.LEVEL_2_CONTROLLED_ENGINEERING,
+                requiredScope = GatewayScopes.GITHUB_BRANCH_PR,
+                agentRole = AgentRole.ARCHITECT,
+                summaryEn = "Create new GitHub repository '$cleanName' (private=$isPrivate)",
+                summaryFa = "ساخت ریپازیتوری جدید گیت‌هاب «$cleanName»",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        return runCatching {
+            val resp = api.createUserRepository(
+                bearerAuth = "Bearer $token",
+                body = GitHubCreateRepoRequest(
+                    name = cleanName,
+                    description = description.trim(),
+                    private = isPrivate,
+                    autoInit = true,
+                ),
+            )
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("GitHub API ${resp.code()}: ساخت ریپازیتوری ناموفق بود (دسترسی repo یا نام تکراری را بررسی کنید).")
+            }
+            resp.body() ?: throw IllegalStateException("Empty GitHub create repository response.")
+        }
+    }
+
+    suspend fun listDirectory(
+        owner: String,
+        repo: String,
+        path: String = "",
+        ref: String? = null,
+    ): Result<List<GitHubContentDto>> {
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.list_directory",
+                targetResource = "$owner/$repo/$path",
+                level = ExecutionPermissionLevel.LEVEL_1_READ_ANALYZE,
+                requiredScope = GatewayScopes.GITHUB_READ,
+                agentRole = AgentRole.PROGRAMMER,
+                summaryEn = "List directory '$path' in $owner/$repo",
+                summaryFa = "مرور پوشه «${path.ifBlank { "/" }}» در $owner/$repo",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        return runCatching {
+            val resp = api.listDirectoryContents("Bearer $token", owner, repo, path.trim('/'), ref = ref)
+            if (!resp.isSuccessful) throw IllegalStateException("GitHub API ${resp.code()}: خطا در خواندن فهرست فایل‌ها.")
+            resp.body().orEmpty().sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
+        }
+    }
+
+    suspend fun commitFilesToBranch(
+        owner: String,
+        repo: String,
+        targetBranch: String,
+        baseBranch: String?,
+        createNewBranch: Boolean,
+        files: List<Pair<String, String>>,
+        commitMessage: String,
+        openPullRequestTitle: String? = null,
+        openPullRequestBody: String = "",
+    ): Result<GitHubPullRequestDto?> {
+        if (files.isEmpty()) return Result.failure(IllegalArgumentException("هیچ فایلی برای ارسال وجود ندارد."))
+        val decision = gateway.evaluateAction(
+            GatewayActionRequest(
+                actionName = "github.push_workspace_files",
+                targetResource = "$owner/$repo:$targetBranch (${files.size} files)",
+                level = ExecutionPermissionLevel.LEVEL_2_CONTROLLED_ENGINEERING,
+                requiredScope = GatewayScopes.GITHUB_BRANCH_PR,
+                agentRole = AgentRole.PROGRAMMER,
+                summaryEn = "Commit ${files.size} workspace file(s) to $owner/$repo:$targetBranch",
+                summaryFa = "ارسال ${files.size} فایل به شاخه $targetBranch در $owner/$repo",
+            )
+        )
+        if (decision !is GatewayExecutionDecision.Allowed) {
+            return Result.failure(SecurityException((decision as? GatewayExecutionDecision.Denied)?.reasonFa ?: "نیازمند نشست تأییدشده بنیان‌گذار"))
+        }
+        val token = vaultSecretProvider.readCredentialForAuthorizedTransport(FounderExecutionGateway.GITHUB_TOKEN_ALIAS)
+            ?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("BLOCKED_BY_PERMISSION: توکن گیت‌هاب در گاوصندوق ذخیره نشده است."))
+        val auth = "Bearer $token"
+
+        return runCatching {
+            if (createNewBranch && !baseBranch.isNullOrBlank()) {
+                val branchesResp = api.listBranches(auth, owner, repo)
+                val baseSha = branchesResp.body()?.firstOrNull { it.name == baseBranch }?.commit?.sha
+                    ?: throw IllegalStateException("کامیت پایه شاخه '$baseBranch' پیدا نشد.")
+                val refRes = api.createBranchRef(
+                    bearerAuth = auth,
+                    owner = owner,
+                    repo = repo,
+                    body = GitHubCreateRefRequest(ref = "refs/heads/$targetBranch", sha = baseSha),
+                )
+                if (!refRes.isSuccessful && refRes.code() != 422) {
+                    throw IllegalStateException("ساخت شاخه '$targetBranch' ناموفق بود (${refRes.code()}).")
+                }
+            }
+
+            files.forEach { (rawPath, content) ->
+                val cleanPath = rawPath.trimStart('/')
+                if (cleanPath.isBlank()) return@forEach
+                val existingSha = runCatching {
+                    val existing = api.getContent(auth, owner, repo, cleanPath, ref = targetBranch)
+                    if (existing.isSuccessful) existing.body()?.sha else null
+                }.getOrNull()
+                val encoded = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                val fileRes = api.upsertFile(
+                    bearerAuth = auth,
+                    owner = owner,
+                    repo = repo,
+                    path = cleanPath,
+                    body = GitHubUpsertFileRequest(
+                        message = commitMessage.ifBlank { "feat(nafas): update $cleanPath" },
+                        content = encoded,
+                        branch = targetBranch,
+                        sha = existingSha,
+                    ),
+                )
+                if (!fileRes.isSuccessful) {
+                    throw IllegalStateException("ارسال فایل '$cleanPath' ناموفق بود (${fileRes.code()}).")
+                }
+            }
+
+            if (!openPullRequestTitle.isNullOrBlank() && !baseBranch.isNullOrBlank() && targetBranch != baseBranch) {
+                val prRes = api.createPullRequest(
+                    bearerAuth = auth,
+                    owner = owner,
+                    repo = repo,
+                    body = GitHubCreatePullRequestBody(
+                        title = openPullRequestTitle,
+                        head = targetBranch,
+                        base = baseBranch,
+                        body = openPullRequestBody,
+                    ),
+                )
+                if (!prRes.isSuccessful) {
+                    throw IllegalStateException("فایل‌ها ارسال شدند اما ساخت PR ناموفق بود (${prRes.code()}).")
+                }
+                prRes.body()
+            } else {
+                null
+            }
+        }
+    }
+
     suspend fun inspectRepositoryAndDiagnoseBuild(
         owner: String,
         repo: String,
@@ -291,16 +547,22 @@ class GitHubExecutionAdapter(
             if (!refRes.isSuccessful) {
                 throw IllegalStateException("GitHub branch creation failed (${refRes.code()}).")
             }
+            val cleanPath = filePath.trimStart('/')
+            val existingSha = runCatching {
+                val existing = api.getContent(auth, owner, repo, cleanPath, ref = newBranch)
+                if (existing.isSuccessful) existing.body()?.sha else null
+            }.getOrNull()
             val encoded = Base64.encodeToString(fileContentText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val fileRes = api.upsertFile(
                 bearerAuth = auth,
                 owner = owner,
                 repo = repo,
-                path = filePath,
+                path = cleanPath,
                 body = GitHubUpsertFileRequest(
                     message = commitMessage,
                     content = encoded,
                     branch = newBranch,
+                    sha = existingSha,
                 ),
             )
             if (!fileRes.isSuccessful) {

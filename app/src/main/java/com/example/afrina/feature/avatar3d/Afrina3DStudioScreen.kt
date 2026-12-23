@@ -1,7 +1,12 @@
 package com.example.afrina.feature.avatar3d
 
+import android.graphics.Bitmap
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -24,6 +30,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -67,6 +74,10 @@ import com.example.afrina.core.i18n.LocalAppLanguage
 import com.example.afrina.core.model.AfrinaPersona
 import com.example.afrina.core.model.AppLanguage
 
+import com.example.afrina.core.domain.PersonaArchitectureRepository
+import com.example.afrina.core.voice.AndroidSpeechToTextEngine
+import com.example.afrina.core.voice.AndroidTextToSpeechOutputPort
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Afrina3DStudioScreen(
@@ -74,6 +85,10 @@ fun Afrina3DStudioScreen(
     onBack: () -> Unit,
     onGeneratePosterPrompt: (String) -> Unit = {},
     onSendDirectorPlanToFactory: (String, String) -> Unit = { _, _ -> },
+    onSendPosterToVideo: (Uri) -> Unit = {},
+    personaRepository: PersonaArchitectureRepository? = null,
+    speechToTextEngine: AndroidSpeechToTextEngine? = null,
+    textToSpeechOutputPort: AndroidTextToSpeechOutputPort? = null,
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -87,6 +102,8 @@ fun Afrina3DStudioScreen(
     var loadedGlbModel by remember { mutableStateOf<LoadedGlbModel?>(null) }
     var glbStatusText by remember { mutableStateOf("Loading reference .glb...") }
     var presetsRefreshTick by remember { mutableIntStateOf(0) }
+    var showLiveCall by remember { mutableStateOf(false) }
+    var showMagicFlow by remember { mutableStateOf(false) }
 
     val currentState = statesMap[selectedPersona] ?: engine.getState(selectedPersona)!!
     val allThreeStates = listOfNotNull(
@@ -155,6 +172,36 @@ fun Afrina3DStudioScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showMagicFlow = true },
+                        modifier = Modifier.testTag("open_magic_flow_from_3d_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = if (isFa) "جریان جادویی ۶۰ ثانیه" else "60s Magic Flow",
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            showLiveCall = !showLiveCall
+                            if (showLiveCall) {
+                                inspectLoadedGlb = false
+                                multiPersonaScene = false
+                                glSurfaceViewRef?.queueEvent {
+                                    renderer.setCameraPreset(Avatar3DGLRenderer.CameraPreset.FACE_CLOSEUP)
+                                }
+                            } else {
+                                renderer.setSpeakingState(false, 0f)
+                            }
+                        },
+                        modifier = Modifier.testTag("toggle_live_3d_call_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VideoCall,
+                            contentDescription = if (isFa) "تماس زنده سه‌بعدی با نفس" else "Live 3D Call",
+                            tint = if (showLiveCall) AfrinaPalette.SageHealthy else MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     IconButton(
                         onClick = {
                             val nextKind = if (currentState.representationKind == AvatarRepresentationKind.HUMAN_PHOTOREALISTIC) {
@@ -259,8 +306,12 @@ fun Afrina3DStudioScreen(
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                         StatusPill(
-                            label = if (isFa) "۳بعدی زنده • تماس تصویری: برنامه‌های آینده" else "Live 3D • Video Call: Future Phase",
-                            color = AfrinaPalette.BronzeSimulated,
+                            label = if (isFa) {
+                                if (showLiveCall) "تماس سه‌بعدی فعال • لب‌زنی زنده TTS" else "۳بعدی زنده • آماده تماس و لب‌زنی"
+                            } else {
+                                if (showLiveCall) "Live 3D Call • Animated TTS Lip-Sync" else "Live 3D • Ready for Call & Lip-Sync"
+                            },
+                            color = AfrinaPalette.SageHealthy,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -356,24 +407,78 @@ fun Afrina3DStudioScreen(
                 }
             }
 
-            // Full 3D Customization Panel
+            // Live 3D Call & Real-Time Lip-Sync Panel OR Full 3D Customization Panel
             Surface(
                 tonalElevation = 3.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.95f),
+                    .weight(if (showLiveCall) 1.0f else 0.95f),
             ) {
-                Avatar3DCustomizationPanel(
-                    engine = engine,
-                    selectedPersona = selectedPersona,
-                    currentState = currentState,
-                    presets = presets,
-                    isFa = isFa,
-                    onRefreshPresets = { presetsRefreshTick++ },
-                    onGeneratePosterPrompt = onGeneratePosterPrompt,
-                    onSendDirectorPlanToFactory = onSendDirectorPlanToFactory,
-                )
+                if (showLiveCall) {
+                    NafasLive3DCallPanel(
+                        isFa = isFa,
+                        selectedPersona = selectedPersona,
+                        personaRepository = personaRepository,
+                        speechToTextEngine = speechToTextEngine,
+                        textToSpeechOutputPort = textToSpeechOutputPort,
+                        onSpeakingStateChange = { speaking, energy ->
+                            renderer.setSpeakingState(speaking, energy)
+                        },
+                        onReadMouthOpenness = { renderer.getCurrentMouthOpenness() },
+                        onCloseCall = {
+                            showLiveCall = false
+                            renderer.setSpeakingState(false, 0f)
+                        },
+                    )
+                } else {
+                    Avatar3DCustomizationPanel(
+                        engine = engine,
+                        selectedPersona = selectedPersona,
+                        currentState = currentState,
+                        presets = presets,
+                        isFa = isFa,
+                        onRefreshPresets = { presetsRefreshTick++ },
+                        onGeneratePosterPrompt = onGeneratePosterPrompt,
+                        onSendDirectorPlanToFactory = onSendDirectorPlanToFactory,
+                        onCaptureLive3dSnapshot = {
+                            val glView = glSurfaceViewRef ?: return@Avatar3DCustomizationPanel null
+                            withTimeoutOrNull(1800L) {
+                                suspendCancellableCoroutine<Bitmap?> { cont ->
+                                    glView.queueEvent {
+                                        renderer.requestSnapshot { bmp ->
+                                            if (cont.isActive) cont.resume(bmp) else bmp?.recycle()
+                                        }
+                                        glView.requestRender()
+                                    }
+                                }
+                            }
+                        },
+                        onSendPosterToVideo = onSendPosterToVideo,
+                    )
+                }
             }
         }
+    }
+
+    if (showMagicFlow) {
+        MagicFlow60sSheet(
+            isFa = isFa,
+            engine = engine,
+            onDismiss = { showMagicFlow = false },
+            onSendPosterToVideo = onSendPosterToVideo,
+            onCaptureLive3dSnapshot = {
+                val glView = glSurfaceViewRef ?: return@MagicFlow60sSheet null
+                withTimeoutOrNull(1800L) {
+                    suspendCancellableCoroutine<Bitmap?> { cont ->
+                        glView.queueEvent {
+                            renderer.requestSnapshot { bmp ->
+                                if (cont.isActive) cont.resume(bmp) else bmp?.recycle()
+                            }
+                            glView.requestRender()
+                        }
+                    }
+                }
+            },
+        )
     }
 }

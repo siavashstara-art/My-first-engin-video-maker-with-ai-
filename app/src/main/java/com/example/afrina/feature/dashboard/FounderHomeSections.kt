@@ -57,6 +57,7 @@ import androidx.core.content.ContextCompat
 import com.example.afrina.core.assistant.GuidedMissionRecord
 import com.example.afrina.core.data.local.EngineeringCandidateEntity
 import com.example.afrina.core.designsystem.AfrinaPalette
+import androidx.compose.material3.Surface
 import com.example.afrina.core.designsystem.AfrinaSurfaceCard
 import com.example.afrina.core.designsystem.MonoChip
 import com.example.afrina.core.designsystem.StatusPill
@@ -388,13 +389,33 @@ fun VoiceFirstAssistantCard(
         }
 
         if (latestTurn != null) {
+            val isSimulatedReply = latestTurn.assistantReplyFa.contains("شبیه‌سازی") ||
+                latestTurn.assistantReplyFa.contains("Simulated fallback", ignoreCase = true) ||
+                latestTurn.assistantReplyEn.contains("Simulated fallback", ignoreCase = true)
             Spacer(Modifier.height(12.dp))
             AfrinaSurfaceCard(
-                highlightColor = missionStatusColor(latestTurn.missionStatus),
+                highlightColor = if (isSimulatedReply) MaterialTheme.colorScheme.error else missionStatusColor(latestTurn.missionStatus),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("assistant_latest_reply"),
             ) {
+                if (isSimulatedReply) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.error,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .testTag("home_simulated_fallback_red_badge"),
+                    ) {
+                        Text(
+                            text = "⚠ پاسخ شبیه‌سازی‌شده — سرویس واقعی Firebase AI Logic در دسترس نبود (حالت آفلاین / پیش‌فرض)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -402,8 +423,8 @@ fun VoiceFirstAssistantCard(
                 ) {
                     MonoChip(text = latestTurn.personaUsed.titleFa)
                     StatusPill(
-                        label = latestTurn.missionStatus.labelFa,
-                        color = missionStatusColor(latestTurn.missionStatus),
+                        label = if (isSimulatedReply) "شبیه‌سازی‌شده (آفلاین)" else latestTurn.missionStatus.labelFa,
+                        color = if (isSimulatedReply) MaterialTheme.colorScheme.error else missionStatusColor(latestTurn.missionStatus),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
