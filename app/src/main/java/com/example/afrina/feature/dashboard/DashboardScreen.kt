@@ -82,6 +82,8 @@ fun DashboardScreen(
     onNavigateAvatar3D: () -> Unit = {},
     onNavigateVideoStudio: () -> Unit = {},
     onNavigateCodingStudio: () -> Unit = {},
+    onNavigateWeddingStudio: () -> Unit = {},
+    onNavigateBeautyStudio: () -> Unit = {},
     onSendPosterToVideo: (Uri) -> Unit = {},
     avatarCustomizationEngine: AvatarCustomizationEngine? = null,
     ttsOutputPort: AndroidTextToSpeechOutputPort? = null,
@@ -151,6 +153,8 @@ fun DashboardScreen(
                 onScrollToHealthCheck = {
                     scope.launch { listState.animateScrollToItem(3) }
                 },
+                onOpenWeddingStudio = onNavigateWeddingStudio,
+                onOpenBeautyStudio = onNavigateBeautyStudio,
             )
         }
 

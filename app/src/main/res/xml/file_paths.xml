@@ -12,4 +12,10 @@
     <files-path
         name="nafas_coding_workspace"
         path="nafas_coding_workspace/" />
+    <files-path
+        name="wedding_montages"
+        path="wedding_montages/" />
+    <files-path
+        name="beauty_exports"
+        path="beauty_exports/" />
 </paths>

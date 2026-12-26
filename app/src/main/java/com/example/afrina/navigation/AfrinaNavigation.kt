@@ -94,7 +94,11 @@ import com.example.afrina.core.avatar.AvatarCustomizationEngine
 import com.example.afrina.feature.avatar3d.Afrina3DStudioScreen
 import com.example.afrina.feature.coding.NafasCodingStudioScreen
 import com.example.afrina.feature.coding.NafasCodingStudioViewModel
+import com.example.afrina.feature.wedding.WeddingMontageStudioScreen
+import com.example.afrina.feature.beauty.BeautySalonStudioScreen
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.width
@@ -320,6 +324,8 @@ fun AfrinaRootShell(
                                 onNavigateAvatar3D = { navController.navigate("avatar_3d") },
                                 onNavigateVideoStudio = { navigateTo(AfrinaDestination.VideoStudio) },
                                 onNavigateCodingStudio = { navController.navigate("coding_studio") },
+                                onNavigateWeddingStudio = { navController.navigate("wedding_studio") },
+                                onNavigateBeautyStudio = { navController.navigate("beauty_studio") },
                                 onSendPosterToVideo = { posterUri ->
                                     videoStudioViewModel.addSelectedImages(listOf(posterUri))
                                     studioTabIndex = 1
@@ -652,6 +658,22 @@ fun AfrinaRootShell(
                                 )
                             }
                         }
+                        composable("wedding_studio") {
+                            WeddingMontageStudioScreen(
+                                onBack = { navController.popBackStack() },
+                                onSendToVideoStudio = { uri ->
+                                    videoStudioViewModel.addSelectedImages(listOf(uri))
+                                    studioTabIndex = 1
+                                    navController.popBackStack()
+                                    navigateTo(AfrinaDestination.VideoStudio)
+                                },
+                            )
+                        }
+                        composable("beauty_studio") {
+                            BeautySalonStudioScreen(
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
                     }
                 }
             }
@@ -682,6 +704,14 @@ fun AfrinaRootShell(
             onOpenCodingStudio = {
                 showCapabilitiesMenu = false
                 navController.navigate("coding_studio")
+            },
+            onOpenWeddingStudio = {
+                showCapabilitiesMenu = false
+                navController.navigate("wedding_studio")
+            },
+            onOpenBeautyStudio = {
+                showCapabilitiesMenu = false
+                navController.navigate("beauty_studio")
             },
             onDismiss = { showCapabilitiesMenu = false },
         )
@@ -783,6 +813,8 @@ private fun CapabilitiesMenuSheet(
     onOpenPipelines: () -> Unit,
     onOpenAvatar3D: () -> Unit,
     onOpenCodingStudio: () -> Unit,
+    onOpenWeddingStudio: () -> Unit = {},
+    onOpenBeautyStudio: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedFutureNote by remember { mutableStateOf<String?>(null) }
@@ -878,6 +910,84 @@ private fun CapabilitiesMenuSheet(
                             "گفتگو برای ساخت برنامه چندفایلی، ویرایشگر کد، رفع باگ و خطای بیلد، ساخت ریپازیتوری جدید و ارسال به گیت‌هاب."
                         } else {
                             "Chat to build multi-file apps, edit code, debug CI errors, create GitHub repos & push PRs."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenWeddingStudio)
+                        .testTag("menu_wedding_studio_item"),
+                    highlightColor = AfrinaPalette.ChampagneGold,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Favorite, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isFa) "استودیوی مونتاژ عکس عروس و داماد" else "Wedding & Couple Montage Studio",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        StatusPill(label = if (isFa) "قابل اجرا" else "Ready", color = AfrinaPalette.SageHealthy)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isFa) {
+                            "قرار دادن عکس عروس و داماد در صحنه ماشین عروس، ورود به تالار و تشویق حضار، پیست رقص و سفره عقد."
+                        } else {
+                            "Compose bride & groom portraits into bridal car, hall entrance, dance floor, and sofreh aghd scenes."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenBeautyStudio)
+                        .testTag("menu_beauty_studio_item"),
+                    highlightColor = AfrinaPalette.MutedSage,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Storefront, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isFa) "قالب ویزیتور، آرایشگاه قبل/بعد و مشاوره کلینیک" else "Storefront Templates, Salon & Clinic Studio",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        StatusPill(label = if (isFa) "قابل اجرا" else "Ready", color = AfrinaPalette.SageHealthy)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isFa) {
+                            "شخصی‌سازی سربرگ آرایشگاه، مزون و بوتیک، نمایش قبل/بعد مجازی، بلور و شطرنجی کردن چهره و راهنمای مشاوره‌ای تناسب."
+                        } else {
+                            "Custom shop headers, virtual salon before/after, face blur/pixelate anonymization, and proportion guides."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

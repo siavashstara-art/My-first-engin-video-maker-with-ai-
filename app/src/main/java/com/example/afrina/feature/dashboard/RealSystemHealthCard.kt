@@ -20,8 +20,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -76,6 +78,8 @@ fun FlagshipQuickLaunchGrid(
     onOpenLive3DCall: () -> Unit,
     onOpenCodingStudio: () -> Unit,
     onScrollToHealthCheck: () -> Unit,
+    onOpenWeddingStudio: () -> Unit = {},
+    onOpenBeautyStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -129,6 +133,27 @@ fun FlagshipQuickLaunchGrid(
                 accent = AfrinaPalette.OchreWarning,
                 onClick = onScrollToHealthCheck,
                 modifier = Modifier.weight(1f).testTag("hero_health_check_card"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FlagshipActionCard(
+                title = if (isFa) "مونتاژ عروس و داماد" else "Wedding Montage",
+                subtitle = if (isFa) "ماشین عروس، تالار، رقص و سفره عقد" else "Car, hall, dance floor & sofreh",
+                icon = Icons.Default.Favorite,
+                accent = AfrinaPalette.ChampagneGold,
+                onClick = onOpenWeddingStudio,
+                modifier = Modifier.weight(1f).testTag("hero_wedding_studio_card"),
+            )
+            FlagshipActionCard(
+                title = if (isFa) "مشاغل، آرایشگاه و کلینیک" else "Beauty & Templates",
+                subtitle = if (isFa) "قالب ویزیتور، قبل/بعد، بلور و مشاوره" else "Templates, blur & consultation",
+                icon = Icons.Default.Storefront,
+                accent = AfrinaPalette.MutedSage,
+                onClick = onOpenBeautyStudio,
+                modifier = Modifier.weight(1f).testTag("hero_beauty_studio_card"),
             )
         }
     }
