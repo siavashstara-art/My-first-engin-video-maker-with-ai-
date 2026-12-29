@@ -130,12 +130,26 @@ fun BeautySalonStudioScreen(
                 isClinical = activeTab == 2,
             )
             when (activeTab) {
-                2 -> BeautySalonImageProcessor.renderClinicalConsultationBitmap(
-                    source = base,
-                    clinical = clinicalConfig,
-                    privacyConfig = privacyConfig,
-                    businessHeader = headerConfig,
-                )
+                2 -> {
+                    if (!showAfterSplit) {
+                        val protect = clinicalConfig.mode == ClinicalSimulationMode.BODY_PROPORTION &&
+                            clinicalConfig.protectFaceByDefault
+                        val mask = when {
+                            protect && privacyConfig.mode == PrivacyMaskMode.NONE ->
+                                privacyConfig.copy(mode = PrivacyMaskMode.BLUR)
+                            clinicalConfig.mode == ClinicalSimulationMode.BODY_PROPORTION -> privacyConfig
+                            else -> privacyConfig.copy(mode = PrivacyMaskMode.NONE)
+                        }
+                        BeautySalonImageProcessor.applyPrivacyMask(base, mask)
+                    } else {
+                        BeautySalonImageProcessor.renderClinicalConsultationBitmap(
+                            source = base,
+                            clinical = clinicalConfig,
+                            privacyConfig = privacyConfig,
+                            businessHeader = headerConfig,
+                        )
+                    }
+                }
                 else -> {
                     val styled = if (showAfterSplit) {
                         BeautySalonImageProcessor.applyVirtualStyleOverlay(base, virtualStyle)
@@ -163,8 +177,8 @@ fun BeautySalonStudioScreen(
                             privacyConfig = privacyConfig,
                             businessHeader = headerConfig,
                         )
-                        else -> BeautySalonImageProcessor.renderClinicalConsultationBitmap(
-                            source = base,
+                        else -> BeautySalonImageProcessor.renderClinicalBeforeAfterBitmap(
+                            original = base,
                             clinical = clinicalConfig,
                             privacyConfig = privacyConfig,
                             businessHeader = headerConfig,
@@ -445,15 +459,13 @@ fun BeautySalonStudioScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (pickedBitmap == null) "انتخاب عکس مشتری" else "تغییر عکس")
                             }
-                            if (activeTab == 1) {
-                                OutlinedButton(
-                                    onClick = { showAfterSplit = !showAfterSplit },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("beauty_before_after_toggle"),
-                                ) {
-                                    Text(if (showAfterSplit) "نمایش: بعد" else "نمایش: قبل")
-                                }
+                            OutlinedButton(
+                                onClick = { showAfterSplit = !showAfterSplit },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("beauty_before_after_toggle"),
+                            ) {
+                                Text(if (showAfterSplit) "نمایش: بعد" else "نمایش: قبل")
                             }
                         }
                     }
@@ -498,7 +510,7 @@ fun BeautySalonStudioScreen(
                 }
             }
 
-            // TAB 2: Clinical Proportion Guide Controls (Tasteful Clothed cm Estimation)
+            // TAB 2: Multi-mode Clinic Consultation Controls (Hair Transplant, Face Contour, Clothed Body Proportion)
             if (activeTab == 2) {
                 item {
                     AfrinaSurfaceCard(
@@ -506,7 +518,7 @@ fun BeautySalonStudioScreen(
                             .widthIn(max = 720.dp)
                             .fillMaxWidth(),
                     ) {
-                        Text("تنظیمات راهنمای تناسب و سایز (سانتی‌متر — روی لباس)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("انتخاب خدمت مشاوره‌ای پزشک و کلینیک", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier
@@ -514,45 +526,170 @@ fun BeautySalonStudioScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            ClinicalProportionZone.entries.forEach { zone ->
+                            ClinicalSimulationMode.entries.forEach { simMode ->
                                 FilterChip(
-                                    selected = clinicalConfig.selectedZone == zone,
-                                    onClick = { clinicalConfig = clinicalConfig.copy(selectedZone = zone) },
-                                    label = { Text(zone.labelFa) },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    selected = clinicalConfig.mode == simMode,
+                                    onClick = {
+                                        clinicalConfig = clinicalConfig.copy(
+                                            mode = simMode,
+                                            protectFaceByDefault = simMode.defaultProtectFace,
+                                        )
+                                        showAfterSplit = true
+                                    },
+                                    label = { Text(simMode.labelFa) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("clinical_mode_${simMode.id}"),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text("سایز پایه فعلی: ${clinicalConfig.baselineCm.toInt()} سانتی‌متر", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = clinicalConfig.baselineCm,
-                            onValueChange = { clinicalConfig = clinicalConfig.copy(baselineCm = it) },
-                            valueRange = 70f..120f,
-                        )
-                        Text("تغییر تخمینی مشاوره‌ای: ${if (clinicalConfig.targetDeltaCm >= 0) "+" else ""}${clinicalConfig.targetDeltaCm.toInt()} سانتی‌متر (هدف: ${clinicalConfig.estimatedTargetCm.toInt()}cm)", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = clinicalConfig.targetDeltaCm,
-                            onValueChange = { clinicalConfig = clinicalConfig.copy(targetDeltaCm = it) },
-                            valueRange = -8f..14f,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("پوشش خودکار صورت برای حفظ حریم خصوصی", style = MaterialTheme.typography.bodySmall)
-                            Switch(
-                                checked = clinicalConfig.protectFaceByDefault,
-                                onCheckedChange = { clinicalConfig = clinicalConfig.copy(protectFaceByDefault = it) },
-                            )
+                        Spacer(Modifier.height(10.dp))
+
+                        when (clinicalConfig.mode) {
+                            ClinicalSimulationMode.HAIR_TRANSPLANT -> {
+                                Text("مدل کاشت مو و خط رویش", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    HairTransplantStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = clinicalConfig.hairStyle == style,
+                                            onClick = { clinicalConfig = clinicalConfig.copy(hairStyle = style) },
+                                            label = { Text(style.labelFa) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    clinicalConfig.hairStyle.descriptionFa,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("رنگ مو", style = MaterialTheme.typography.labelLarge)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    HairShadeOption.entries.forEach { shade ->
+                                        FilterChip(
+                                            selected = clinicalConfig.hairShade == shade,
+                                            onClick = { clinicalConfig = clinicalConfig.copy(hairShade = shade) },
+                                            label = { Text(shade.labelFa) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text("ارتفاع خط رویش روی پیشانی", style = MaterialTheme.typography.labelMedium)
+                                Slider(
+                                    value = clinicalConfig.hairlineYRatio,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(hairlineYRatio = it) },
+                                    valueRange = 0.14f..0.28f,
+                                )
+                                Text("تراکم تارهای مو: ${(clinicalConfig.hairDensity * 100).toInt()}٪", style = MaterialTheme.typography.labelMedium)
+                                Slider(
+                                    value = clinicalConfig.hairDensity,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(hairDensity = it) },
+                                    valueRange = 0.35f..1.0f,
+                                )
+                            }
+
+                            ClinicalSimulationMode.FACIAL_CONTOUR -> {
+                                Text("ناحیه مشاوره زیبایی صورت", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FacialContourTarget.entries.forEach { target ->
+                                        FilterChip(
+                                            selected = clinicalConfig.facialTarget == target,
+                                            onClick = { clinicalConfig = clinicalConfig.copy(facialTarget = target) },
+                                            label = { Text(target.labelFa) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    clinicalConfig.facialTarget.descriptionFa,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("میزان تغییرات نمایشی: ${(clinicalConfig.facialIntensity * 100).toInt()}٪", style = MaterialTheme.typography.labelMedium)
+                                Slider(
+                                    value = clinicalConfig.facialIntensity,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(facialIntensity = it) },
+                                    valueRange = 0.25f..1.0f,
+                                )
+                                Text("موقعیت عمودی صورت در عکس", style = MaterialTheme.typography.labelMedium)
+                                Slider(
+                                    value = clinicalConfig.facialCenterYRatio,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(facialCenterYRatio = it) },
+                                    valueRange = 0.24f..0.46f,
+                                )
+                            }
+
+                            ClinicalSimulationMode.BODY_PROPORTION -> {
+                                Text("تنظیمات راهنمای تناسب و سایز (سانتی‌متر — روی لباس)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ClinicalProportionZone.entries.forEach { zone ->
+                                        FilterChip(
+                                            selected = clinicalConfig.selectedZone == zone,
+                                            onClick = { clinicalConfig = clinicalConfig.copy(selectedZone = zone) },
+                                            label = { Text(zone.labelFa) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text("سایز پایه فعلی: ${clinicalConfig.baselineCm.toInt()} سانتی‌متر", style = MaterialTheme.typography.labelLarge)
+                                Slider(
+                                    value = clinicalConfig.baselineCm,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(baselineCm = it) },
+                                    valueRange = 70f..125f,
+                                )
+                                Text("تغییر تخمینی مشاوره‌ای: ${if (clinicalConfig.targetDeltaCm >= 0) "+" else ""}${clinicalConfig.targetDeltaCm.toInt()} سانتی‌متر (هدف: ${clinicalConfig.estimatedTargetCm.toInt()}cm)", style = MaterialTheme.typography.labelLarge)
+                                Slider(
+                                    value = clinicalConfig.targetDeltaCm,
+                                    onValueChange = { clinicalConfig = clinicalConfig.copy(targetDeltaCm = it) },
+                                    valueRange = -8f..16f,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("پوشش خودکار صورت برای حفظ حریم خصوصی", style = MaterialTheme.typography.bodySmall)
+                                    Switch(
+                                        checked = clinicalConfig.protectFaceByDefault,
+                                        onCheckedChange = { clinicalConfig = clinicalConfig.copy(protectFaceByDefault = it) },
+                                    )
+                                }
+                            }
                         }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("نمایش محور تقارن و شبکه سانتی‌متر", style = MaterialTheme.typography.bodySmall)
+                            Text("نمایش محور تقارن و شبکه راهنما", style = MaterialTheme.typography.bodySmall)
                             Switch(
                                 checked = clinicalConfig.showMeasurementGrid,
                                 onCheckedChange = {
@@ -564,8 +701,8 @@ fun BeautySalonStudioScreen(
                 }
             }
 
-            // Face Privacy Anonymization Card (available on Tab 1 & Tab 2)
-            if (activeTab == 1 || activeTab == 2) {
+            // Face Privacy Anonymization Card (Salon Before/After & Clothed Body Proportion mode)
+            if (activeTab == 1 || (activeTab == 2 && clinicalConfig.mode == ClinicalSimulationMode.BODY_PROPORTION)) {
                 item {
                     AfrinaSurfaceCard(
                         modifier = Modifier
@@ -668,7 +805,7 @@ fun BeautySalonStudioScreen(
                                 isExporting -> "در حال آماده‌سازی..."
                                 activeTab == 0 -> "ذخیره بنر سربرگ فروشگاه (PNG)"
                                 activeTab == 1 -> "ذخیره پوستر قبل و بعد (PNG)"
-                                else -> "ذخیره برگه مشاوره (PNG)"
+                                else -> "ذخیره برگه قبل و بعد مشاوره (PNG)"
                             },
                         )
                     }

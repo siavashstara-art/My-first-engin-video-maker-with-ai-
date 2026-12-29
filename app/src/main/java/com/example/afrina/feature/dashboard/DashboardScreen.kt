@@ -84,6 +84,7 @@ fun DashboardScreen(
     onNavigateCodingStudio: () -> Unit = {},
     onNavigateWeddingStudio: () -> Unit = {},
     onNavigateBeautyStudio: () -> Unit = {},
+    onNavigateLiveVideoCall: () -> Unit = {},
     onSendPosterToVideo: (Uri) -> Unit = {},
     avatarCustomizationEngine: AvatarCustomizationEngine? = null,
     ttsOutputPort: AndroidTextToSpeechOutputPort? = null,
@@ -148,7 +149,7 @@ fun DashboardScreen(
             FlagshipQuickLaunchGrid(
                 isFa = isFa,
                 onOpenMagicFlow = { showMagicFlowSheet = true },
-                onOpenLive3DCall = onNavigateAvatar3D,
+                onOpenLive3DCall = onNavigateLiveVideoCall,
                 onOpenCodingStudio = onNavigateCodingStudio,
                 onScrollToHealthCheck = {
                     scope.launch { listState.animateScrollToItem(3) }

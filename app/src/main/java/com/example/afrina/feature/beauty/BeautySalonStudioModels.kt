@@ -111,31 +111,93 @@ data class PrivacyMaskConfig(
     )
 }
 
+/**
+ * Clinic consultation modes for doctors & aesthetic specialists.
+ */
+enum class ClinicalSimulationMode(
+    val id: String,
+    val labelFa: String,
+    val defaultProtectFace: Boolean,
+) {
+    HAIR_TRANSPLANT("hair_transplant", "کاشت مو و خط رویش", false),
+    FACIAL_CONTOUR("facial_contour", "بینی، گونه، چانه و فک", false),
+    BODY_PROPORTION("body_proportion", "تناسب سینه و باسن (روی لباس)", true),
+}
+
+enum class HairTransplantStyle(
+    val id: String,
+    val labelFa: String,
+    val descriptionFa: String,
+) {
+    CLASSIC_STRAIGHT("classic", "کلاسیک پرتراکم", "خط رویش طبیعی صاف با حجم متعادل"),
+    HIGH_VOLUME_SIDE("side_volume", "حجیم و کناره‌دار", "پر کردن شقیقه‌ها و بالای سر با حجم بیشتر"),
+    NATURAL_MATURE("natural_mature", "طبیعی متعادل", "خط رویش ملایم و مناسب سن بالاتر"),
+    CURLY_TEXTURE("curly", "بافت موج‌دار / فر", "تراکم بافت‌دار نرم روی فرق سر و شقیقه"),
+    FULL_LONG_CROWN("long_crown", "پرپشت بلند", "پوشش کامل تاج سر با فرم کشیده"),
+}
+
+enum class HairShadeOption(
+    val id: String,
+    val labelFa: String,
+    val colorInt: Int,
+) {
+    JET_BLACK("black", "مشکی طبیعی", Color.rgb(30, 26, 24)),
+    DARK_BROWN("dark_brown", "قهوه‌ای تیره", Color.rgb(62, 42, 30)),
+    WARM_CHESTNUT("chestnut", "فندقی گرم", Color.rgb(104, 66, 44)),
+    SALT_PEPPER("salt_pepper", "جوگندمی", Color.rgb(112, 110, 108)),
+    GOLDEN_BLONDE("blonde", "طلایی / بلوند", Color.rgb(184, 146, 92)),
+}
+
+enum class FacialContourTarget(
+    val id: String,
+    val labelFa: String,
+    val descriptionFa: String,
+) {
+    NOSE_RHINOPLASTY("nose", "فرم و تقارن بینی", "خطوط تقارن پل بینی و ظرافت نوک بینی"),
+    CHEEK_FILLER("cheek", "حجم‌دهی و لیفت گونه", "هایلایت و تقارن گونه در دو طرف صورت"),
+    CHIN_JAWLINE("chin_jaw", "زاویه‌سازی چانه و فک", "تقویت خط فک و تناسب یک‌سوم پایینی صورت"),
+    FULL_FACE_HARMONY("harmony", "تناسب کلی (بینی+گونه+چانه)", "نمای هم‌زمان محور تقارن و نسبت طلایی صورت"),
+}
+
 enum class ClinicalProportionZone(
     val id: String,
     val labelFa: String,
     val guidelineYRatio: Float,
 ) {
     SHOULDER_LINE("shoulder", "خط شانه و تناسب بالاتنه", 0.38f),
-    UPPER_TORSO_CONTOUR("upper_torso", "راهنمای سایز بالاتنه (روی لباس)", 0.49f),
+    UPPER_TORSO_CONTOUR("upper_torso", "سایز سینه / بالاتنه (روی لباس)", 0.49f),
     WAIST_LINE("waist", "خط کمر و تعادل ساعت‌شنی", 0.61f),
+    HIP_GLUTE_CONTOUR("hip_glute", "سایز باسن / لگن (روی لباس)", 0.72f),
 }
 
 /**
  * Strictly tasteful, non-explicit clothed clinical consultation guide.
- * Shows proportion lines in cm and subtle silhouette contour curves for planning conversations.
+ * Covers hair transplant simulation, facial aesthetic guides (nose/cheek/chin/jaw),
+ * and clothed body proportion guides in cm for planning conversations.
  */
 data class ClinicalContourConfig(
+    val mode: ClinicalSimulationMode = ClinicalSimulationMode.HAIR_TRANSPLANT,
+    // Body proportion guide (clothed cm)
     val selectedZone: ClinicalProportionZone = ClinicalProportionZone.UPPER_TORSO_CONTOUR,
     val baselineCm: Float = 88f,
     val targetDeltaCm: Float = 4f,
+    // Hair transplant simulation
+    val hairStyle: HairTransplantStyle = HairTransplantStyle.CLASSIC_STRAIGHT,
+    val hairShade: HairShadeOption = HairShadeOption.DARK_BROWN,
+    val hairlineYRatio: Float = 0.22f,
+    val hairDensity: Float = 0.85f,
+    // Facial contour simulation (nose / cheek / chin / jaw)
+    val facialTarget: FacialContourTarget = FacialContourTarget.FULL_FACE_HARMONY,
+    val facialIntensity: Float = 0.65f,
+    val facialCenterYRatio: Float = 0.33f,
+    // Shared guides & privacy
     val showSymmetryAxis: Boolean = true,
     val showMeasurementGrid: Boolean = true,
     val protectFaceByDefault: Boolean = true,
 ) {
     val estimatedTargetCm: Float
-        get() = (baselineCm + targetDeltaCm).coerceIn(60f, 140f)
+        get() = (baselineCm + targetDeltaCm).coerceIn(60f, 150f)
 
     val disclaimerFa: String =
-        "تخمین مشاوره‌ای (روی لباس) — نتیجه پزشکی قطعی نیست و صرفاً جهت راهنمای اولیه طراحی و مشاوره در کلینیک استفاده می‌شود."
+        "تخمین مشاوره‌ای — نتیجه پزشکی قطعی نیست و صرفاً جهت راهنمای اولیه طراحی و مشاوره در کلینیک استفاده می‌شود."
 }

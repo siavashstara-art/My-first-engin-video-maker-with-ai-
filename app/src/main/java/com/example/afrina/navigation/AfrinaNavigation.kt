@@ -96,8 +96,10 @@ import com.example.afrina.feature.coding.NafasCodingStudioScreen
 import com.example.afrina.feature.coding.NafasCodingStudioViewModel
 import com.example.afrina.feature.wedding.WeddingMontageStudioScreen
 import com.example.afrina.feature.beauty.BeautySalonStudioScreen
+import com.example.afrina.feature.livecall.LiveVideoCallStudioScreen
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -326,6 +328,7 @@ fun AfrinaRootShell(
                                 onNavigateCodingStudio = { navController.navigate("coding_studio") },
                                 onNavigateWeddingStudio = { navController.navigate("wedding_studio") },
                                 onNavigateBeautyStudio = { navController.navigate("beauty_studio") },
+                                onNavigateLiveVideoCall = { navController.navigate("live_video_call") },
                                 onSendPosterToVideo = { posterUri ->
                                     videoStudioViewModel.addSelectedImages(listOf(posterUri))
                                     studioTabIndex = 1
@@ -674,6 +677,14 @@ fun AfrinaRootShell(
                                 onBack = { navController.popBackStack() },
                             )
                         }
+                        composable("live_video_call") {
+                            LiveVideoCallStudioScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpen3DStage = { navController.navigate("avatar_3d") },
+                                speechToTextEngine = speechToTextEngine,
+                                textToSpeechOutputPort = textToSpeechOutputPort,
+                            )
+                        }
                     }
                 }
             }
@@ -712,6 +723,10 @@ fun AfrinaRootShell(
             onOpenBeautyStudio = {
                 showCapabilitiesMenu = false
                 navController.navigate("beauty_studio")
+            },
+            onOpenLiveVideoCall = {
+                showCapabilitiesMenu = false
+                navController.navigate("live_video_call")
             },
             onDismiss = { showCapabilitiesMenu = false },
         )
@@ -815,6 +830,7 @@ private fun CapabilitiesMenuSheet(
     onOpenCodingStudio: () -> Unit,
     onOpenWeddingStudio: () -> Unit = {},
     onOpenBeautyStudio: () -> Unit = {},
+    onOpenLiveVideoCall: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedFutureNote by remember { mutableStateOf<String?>(null) }
@@ -988,6 +1004,45 @@ private fun CapabilitiesMenuSheet(
                             "شخصی‌سازی سربرگ آرایشگاه، مزون و بوتیک، نمایش قبل/بعد مجازی، بلور و شطرنجی کردن چهره و راهنمای مشاوره‌ای تناسب."
                         } else {
                             "Custom shop headers, virtual salon before/after, face blur/pixelate anonymization, and proportion guides."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            item {
+                AfrinaSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenLiveVideoCall)
+                        .testTag("menu_live_video_call_item"),
+                    highlightColor = AfrinaPalette.TerracottaCopper,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isFa) "استودیوی لب‌زنی و تماس تصویری زنده هوش مصنوعی" else "Live AI Video Call & Lip-Sync Studio",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        }
+                        StatusPill(label = if (isFa) "آنلاین/آفلاین" else "Live", color = AfrinaPalette.SageHealthy)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isFa) {
+                            "مکالمه تصویری زنده با حرکت هماهنگ لب، پلک، ابرو، تکان سر و نفس‌کشیدن — پشتیبانی هم‌زمان از Firebase AI و حالت آفلاین."
+                        } else {
+                            "Real-time animated presenter with phoneme-to-viseme lip-sync, blinks, breathing & head nods (online + offline)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

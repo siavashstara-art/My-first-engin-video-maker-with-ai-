@@ -80,7 +80,13 @@ class BeautySalonStudioTest {
             file.delete()
         }
 
-        val clinicalCfg = ClinicalContourConfig(baselineCm = 90f, targetDeltaCm = 5f, protectFaceByDefault = true)
+        val clinicalCfg = ClinicalContourConfig(
+            mode = com.example.afrina.feature.beauty.ClinicalSimulationMode.BODY_PROPORTION,
+            selectedZone = com.example.afrina.feature.beauty.ClinicalProportionZone.HIP_GLUTE_CONTOUR,
+            baselineCm = 90f,
+            targetDeltaCm = 5f,
+            protectFaceByDefault = true,
+        )
         assertEquals(95f, clinicalCfg.estimatedTargetCm, 0.001f)
         assertTrue(clinicalCfg.disclaimerFa.contains("قطعی نیست"))
 
@@ -92,5 +98,71 @@ class BeautySalonStudioTest {
         )
         assertEquals(src.width, clinicalBmp.width)
         assertEquals(src.height, clinicalBmp.height)
+    }
+
+    @Test
+    fun hairTransplantAndFacialContourGuidesRenderBeforeAfterComparison() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val src = BeautySalonImageProcessor.createPlaceholderClientBitmap(360, 450, isClinical = true)
+        val header = BusinessHeaderConfig.fromPreset(StorefrontPresetCategory.SALON_CLINIC)
+
+        com.example.afrina.feature.beauty.HairTransplantStyle.entries.forEach { style ->
+            val hairCfg = ClinicalContourConfig(
+                mode = com.example.afrina.feature.beauty.ClinicalSimulationMode.HAIR_TRANSPLANT,
+                hairStyle = style,
+                hairShade = com.example.afrina.feature.beauty.HairShadeOption.DARK_BROWN,
+                hairDensity = 0.9f,
+            )
+            val bmp = BeautySalonImageProcessor.renderClinicalConsultationBitmap(
+                source = src,
+                clinical = hairCfg,
+                privacyConfig = PrivacyMaskConfig(mode = PrivacyMaskMode.NONE),
+                businessHeader = header,
+            )
+            assertEquals(src.width, bmp.width)
+            assertEquals(src.height, bmp.height)
+        }
+
+        com.example.afrina.feature.beauty.FacialContourTarget.entries.forEach { target ->
+            val faceCfg = ClinicalContourConfig(
+                mode = com.example.afrina.feature.beauty.ClinicalSimulationMode.FACIAL_CONTOUR,
+                facialTarget = target,
+                facialIntensity = 0.75f,
+            )
+            val comparison = BeautySalonImageProcessor.renderClinicalBeforeAfterBitmap(
+                original = src,
+                clinical = faceCfg,
+                privacyConfig = PrivacyMaskConfig(mode = PrivacyMaskMode.NONE),
+                businessHeader = header,
+                width = 540,
+                height = 675,
+            )
+            assertEquals(540, comparison.width)
+            assertEquals(675, comparison.height)
+        }
+
+        val chestFile = BeautySalonImageProcessor.exportPng(
+            context,
+            BeautySalonImageProcessor.renderClinicalBeforeAfterBitmap(
+                original = src,
+                clinical = ClinicalContourConfig(
+                    mode = com.example.afrina.feature.beauty.ClinicalSimulationMode.BODY_PROPORTION,
+                    selectedZone = com.example.afrina.feature.beauty.ClinicalProportionZone.UPPER_TORSO_CONTOUR,
+                    baselineCm = 88f,
+                    targetDeltaCm = 6f,
+                ),
+                privacyConfig = PrivacyMaskConfig(mode = PrivacyMaskMode.BLUR),
+                businessHeader = header,
+                width = 540,
+                height = 675,
+            ),
+            "test_clinical_ba",
+        )
+        try {
+            assertTrue(chestFile.exists())
+            assertTrue(chestFile.length() > 1_000L)
+        } finally {
+            chestFile.delete()
+        }
     }
 }

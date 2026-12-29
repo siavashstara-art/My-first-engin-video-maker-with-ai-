@@ -106,8 +106,8 @@ fun FlagshipQuickLaunchGrid(
                 modifier = Modifier.weight(1f).testTag("hero_magic_flow_card"),
             )
             FlagshipActionCard(
-                title = if (isFa) "تماس سه‌بعدی زنده" else "Live 3D Call",
-                subtitle = if (isFa) "لب‌زنی واقعی نفس + گفتگوی صوتی" else "Real-time lip-sync & voice",
+                title = if (isFa) "تماس تصویری و لب‌زنی زنده" else "Live Video & Lip-Sync",
+                subtitle = if (isFa) "آنلاین و آفلاین • حرکت لب، پلک و سر" else "Online & offline viseme lip-sync",
                 icon = Icons.Default.VideoCall,
                 accent = AfrinaPalette.SageHealthy,
                 onClick = onOpenLive3DCall,

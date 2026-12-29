@@ -340,7 +340,10 @@ object BeautySalonImageProcessor {
     }
 
     /**
-     * Renders a tasteful, strictly non-explicit clothed clinical proportion & symmetry consultation guide in cm.
+     * Renders clinical consultation preview for doctors:
+     * - HAIR_TRANSPLANT: realistic hairline & hair-density simulation on patient photo
+     * - FACIAL_CONTOUR: nose, cheek, chin & jawline aesthetic guides + subtle highlights
+     * - BODY_PROPORTION: tasteful, non-explicit clothed chest/waist/hip proportion guide in cm
      */
     fun renderClinicalConsultationBitmap(
         source: Bitmap,
@@ -348,10 +351,13 @@ object BeautySalonImageProcessor {
         privacyConfig: PrivacyMaskConfig,
         businessHeader: BusinessHeaderConfig,
     ): Bitmap {
-        val effectivePrivacy = if (clinical.protectFaceByDefault && privacyConfig.mode == PrivacyMaskMode.NONE) {
-            privacyConfig.copy(mode = PrivacyMaskMode.BLUR)
-        } else {
-            privacyConfig
+        val applyFaceMask = clinical.mode == ClinicalSimulationMode.BODY_PROPORTION &&
+            clinical.protectFaceByDefault
+        val effectivePrivacy = when {
+            applyFaceMask && privacyConfig.mode == PrivacyMaskMode.NONE ->
+                privacyConfig.copy(mode = PrivacyMaskMode.BLUR)
+            clinical.mode == ClinicalSimulationMode.BODY_PROPORTION -> privacyConfig
+            else -> privacyConfig.copy(mode = PrivacyMaskMode.NONE)
         }
         val base = applyPrivacyMask(source, effectivePrivacy)
         val canvas = Canvas(base)
@@ -359,10 +365,9 @@ object BeautySalonImageProcessor {
         val h = base.height.toFloat()
         val unit = w / 720f
 
-        // Subtle measurement grid
         if (clinical.showMeasurementGrid) {
             val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(65, 255, 255, 255)
+                color = Color.argb(55, 255, 255, 255)
                 strokeWidth = 1.2f * unit
             }
             for (i in 1..7) {
@@ -373,70 +378,60 @@ object BeautySalonImageProcessor {
             }
         }
 
-        // Central vertical symmetry axis
         if (clinical.showSymmetryAxis) {
             val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(205, 214, 181, 138)
-                strokeWidth = 2.6f * unit
+                color = Color.argb(190, 214, 181, 138)
+                strokeWidth = 2.4f * unit
                 pathEffect = DashPathEffect(floatArrayOf(12f * unit, 8f * unit), 0f)
             }
-            canvas.drawLine(w * 0.5f, h * 0.08f, w * 0.5f, h * 0.88f, axis)
+            canvas.drawLine(w * 0.5f, h * 0.06f, w * 0.5f, h * 0.85f, axis)
         }
 
-        // Proportion horizontal line & tasteful contour arcs (strictly clothed guide)
-        val lineY = h * clinical.selectedZone.guidelineYRatio
-        val deltaRatio = (clinical.targetDeltaCm / 40f).coerceIn(-0.18f, 0.28f)
-        val halfSpanBase = w * 0.24f
-        val halfSpanTarget = (halfSpanBase * (1f + deltaRatio)).coerceIn(w * 0.14f, w * 0.36f)
-
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(166, 94, 67)
-            strokeWidth = 3.2f * unit
+        val badgeText = when (clinical.mode) {
+            ClinicalSimulationMode.HAIR_TRANSPLANT -> {
+                drawHairTransplantOverlay(canvas, w, h, unit, clinical)
+                "شبیه‌سازی کاشت مو: ${clinical.hairStyle.labelFa}  •  تراکم ${(clinical.hairDensity * 100).roundToInt()}%"
+            }
+            ClinicalSimulationMode.FACIAL_CONTOUR -> {
+                drawFacialContourOverlay(canvas, w, h, unit, clinical)
+                "مشاوره زیبایی چهره: ${clinical.facialTarget.labelFa}  •  شدت ${(clinical.facialIntensity * 100).roundToInt()}%"
+            }
+            ClinicalSimulationMode.BODY_PROPORTION -> {
+                drawClothedBodyProportionGuide(canvas, w, h, unit, clinical)
+                "فعلی: ${clinical.baselineCm.roundToInt()}cm  ←  هدف: ${clinical.estimatedTargetCm.roundToInt()}cm (${if (clinical.targetDeltaCm >= 0) "+" else ""}${clinical.targetDeltaCm.roundToInt()}cm)"
+            }
         }
-        canvas.drawLine(w * 0.5f - halfSpanBase, lineY, w * 0.5f + halfSpanBase, lineY, linePaint)
 
-        val targetArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(220, 214, 181, 138)
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f * unit
-            pathEffect = DashPathEffect(floatArrayOf(10f * unit, 6f * unit), 0f)
-        }
-        canvas.drawArc(
-            RectF(w * 0.5f - halfSpanTarget, lineY - h * 0.055f, w * 0.5f + halfSpanTarget, lineY + h * 0.055f),
-            0f,
-            360f,
-            false,
-            targetArc,
+        // Measurement / mode readout badge
+        val badgeRect = RectF(w * 0.05f, h * 0.74f, w * 0.95f, h * 0.83f)
+        canvas.drawRoundRect(
+            badgeRect,
+            18f * unit,
+            18f * unit,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 28, 22, 18) },
         )
-
-        // Measurement readout badge
-        val badgeRect = RectF(w * 0.08f, h * 0.72f, w * 0.92f, h * 0.82f)
-        canvas.drawRoundRect(badgeRect, 18f * unit, 18f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 28, 22, 18)
-        })
         val readout = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(248, 232, 200)
-            textSize = 24f * unit
+            textSize = 21.5f * unit
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(
-            "فعلی: ${clinical.baselineCm.roundToInt()}cm   ←   هدف تخمینی: ${clinical.estimatedTargetCm.roundToInt()}cm  (${if (clinical.targetDeltaCm >= 0) "+" else ""}${clinical.targetDeltaCm.roundToInt()}cm)",
-            w * 0.5f,
-            badgeRect.centerY() + 8f * unit,
-            readout,
-        )
+        canvas.drawText(badgeText, w * 0.5f, badgeRect.centerY() + 7f * unit, readout)
 
         // Prominent non-medical-guarantee disclaimer footer
         val footerRect = RectF(0f, h * 0.86f, w, h)
-        canvas.drawRect(footerRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(228, 36, 26, 20) })
+        canvas.drawRect(footerRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 36, 26, 20) })
         val disclaimerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(240, 214, 174)
             textSize = 18.5f * unit
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(
-            "تخمین مشاوره‌ای (روی لباس) — نتیجه پزشکی قطعی نیست",
+            if (clinical.mode == ClinicalSimulationMode.BODY_PROPORTION) {
+                "تخمین مشاوره‌ای (روی لباس) — نتیجه پزشکی قطعی نیست"
+            } else {
+                "تخمین مشاوره‌ای — نتیجه پزشکی قطعی نیست"
+            },
             w * 0.5f,
             h * 0.918f,
             disclaimerPaint,
@@ -448,6 +443,358 @@ object BeautySalonImageProcessor {
             disclaimerPaint,
         )
         return base
+    }
+
+    /**
+     * Side-by-side Before / After comparison PNG for clinic consultations and social sharing.
+     */
+    fun renderClinicalBeforeAfterBitmap(
+        original: Bitmap,
+        clinical: ClinicalContourConfig,
+        privacyConfig: PrivacyMaskConfig,
+        businessHeader: BusinessHeaderConfig,
+        width: Int = 1080,
+        height: Int = 1350,
+    ): Bitmap {
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val unit = w / 1080f
+
+        canvas.drawColor(Color.rgb(244, 239, 230))
+        val headerH = h * 0.155f
+        val banner = renderBusinessHeaderBannerBitmap(businessHeader, width, headerH.toInt())
+        canvas.drawBitmap(banner, 0f, 0f, null)
+
+        val protect = clinical.mode == ClinicalSimulationMode.BODY_PROPORTION && clinical.protectFaceByDefault
+        val beforePrivacy = when {
+            protect && privacyConfig.mode == PrivacyMaskMode.NONE -> privacyConfig.copy(mode = PrivacyMaskMode.BLUR)
+            clinical.mode == ClinicalSimulationMode.BODY_PROPORTION -> privacyConfig
+            else -> privacyConfig.copy(mode = PrivacyMaskMode.NONE)
+        }
+        val beforeBmp = applyPrivacyMask(original, beforePrivacy)
+        val afterBmp = renderClinicalConsultationBitmap(original, clinical, privacyConfig, businessHeader)
+
+        val pad = 24f * unit
+        val topY = headerH + pad
+        val bottomY = h - 140f * unit
+        val colW = (w - pad * 3f) / 2f
+
+        drawFittedCard(canvas, beforeBmp, RectF(pad, topY, pad + colW, bottomY), "قبل", unit)
+        drawFittedCard(canvas, afterBmp, RectF(pad * 2f + colW, topY, w - pad, bottomY), "بعد • ${clinical.mode.labelFa}", unit)
+
+        val footer = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(48, 44, 40)
+            textSize = 24f * unit
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(
+            "تخمین مشاوره‌ای — ${businessHeader.businessName}",
+            w * 0.5f,
+            h - 62f * unit,
+            footer,
+        )
+        return out
+    }
+
+    private fun drawHairTransplantOverlay(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        unit: Float,
+        clinical: ClinicalContourConfig,
+    ) {
+        val baseColor = clinical.hairShade.colorInt
+        val r = Color.red(baseColor)
+        val g = Color.green(baseColor)
+        val b = Color.blue(baseColor)
+        val densityAlpha = (120 + (clinical.hairDensity * 120f)).roundToInt().coerceIn(85, 240)
+        val hairlineY = h * clinical.hairlineYRatio.coerceIn(0.12f, 0.30f)
+        val topY = (hairlineY - h * when (clinical.hairStyle) {
+            HairTransplantStyle.HIGH_VOLUME_SIDE -> 0.145f
+            HairTransplantStyle.FULL_LONG_CROWN -> 0.15f
+            else -> 0.125f
+        }).coerceAtLeast(h * 0.04f)
+        val halfW = w * when (clinical.hairStyle) {
+            HairTransplantStyle.HIGH_VOLUME_SIDE, HairTransplantStyle.CURLY_TEXTURE -> 0.255f
+            HairTransplantStyle.FULL_LONG_CROWN -> 0.265f
+            else -> 0.235f
+        }
+        val templeDip = when (clinical.hairStyle) {
+            HairTransplantStyle.NATURAL_MATURE -> h * 0.048f
+            HairTransplantStyle.CLASSIC_STRAIGHT -> h * 0.022f
+            HairTransplantStyle.HIGH_VOLUME_SIDE -> h * 0.030f
+            HairTransplantStyle.CURLY_TEXTURE -> h * 0.025f
+            HairTransplantStyle.FULL_LONG_CROWN -> h * 0.035f
+        }
+
+        // Main hair crown shape with soft vertical shading
+        val crownPath = Path().apply {
+            moveTo(w * 0.5f - halfW, hairlineY + templeDip)
+            quadTo(w * 0.5f - halfW * 1.08f, topY + (hairlineY - topY) * 0.28f, w * 0.5f, topY)
+            quadTo(w * 0.5f + halfW * 1.08f, topY + (hairlineY - topY) * 0.28f, w * 0.5f + halfW, hairlineY + templeDip)
+            // Front hairline curve
+            when (clinical.hairStyle) {
+                HairTransplantStyle.NATURAL_MATURE -> {
+                    quadTo(w * 0.5f + halfW * 0.48f, hairlineY - h * 0.022f, w * 0.5f, hairlineY + h * 0.008f)
+                    quadTo(w * 0.5f - halfW * 0.48f, hairlineY - h * 0.022f, w * 0.5f - halfW, hairlineY + templeDip)
+                }
+                HairTransplantStyle.CLASSIC_STRAIGHT -> {
+                    quadTo(w * 0.5f + halfW * 0.55f, hairlineY + h * 0.002f, w * 0.5f, hairlineY - h * 0.008f)
+                    quadTo(w * 0.5f - halfW * 0.55f, hairlineY + h * 0.002f, w * 0.5f - halfW, hairlineY + templeDip)
+                }
+                else -> {
+                    quadTo(w * 0.5f + halfW * 0.45f, hairlineY + h * 0.012f, w * 0.5f, hairlineY - h * 0.012f)
+                    quadTo(w * 0.5f - halfW * 0.45f, hairlineY + h * 0.012f, w * 0.5f - halfW, hairlineY + templeDip)
+                }
+            }
+            close()
+        }
+
+        val crownPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, topY, 0f, hairlineY + templeDip,
+                Color.argb(densityAlpha, (r * 0.85f).roundToInt(), (g * 0.85f).roundToInt(), (b * 0.85f).roundToInt()),
+                Color.argb((densityAlpha * 0.82f).roundToInt(), r, g, b),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawPath(crownPath, crownPaint)
+
+        // Optional side drape for FULL_LONG_CROWN
+        if (clinical.hairStyle == HairTransplantStyle.FULL_LONG_CROWN) {
+            val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((densityAlpha * 0.72f).roundToInt(), r, g, b)
+            }
+            val leftDrape = Path().apply {
+                moveTo(w * 0.5f - halfW, hairlineY + h * 0.01f)
+                quadTo(w * 0.5f - halfW * 1.12f, h * 0.32f, w * 0.5f - halfW * 0.92f, h * 0.45f)
+                lineTo(w * 0.5f - halfW * 0.68f, h * 0.40f)
+                quadTo(w * 0.5f - halfW * 0.82f, h * 0.28f, w * 0.5f - halfW * 0.72f, hairlineY + h * 0.02f)
+                close()
+            }
+            val rightDrape = Path().apply {
+                moveTo(w * 0.5f + halfW, hairlineY + h * 0.01f)
+                quadTo(w * 0.5f + halfW * 1.12f, h * 0.32f, w * 0.5f + halfW * 0.92f, h * 0.45f)
+                lineTo(w * 0.5f + halfW * 0.68f, h * 0.40f)
+                quadTo(w * 0.5f + halfW * 0.82f, h * 0.28f, w * 0.5f + halfW * 0.72f, hairlineY + h * 0.02f)
+                close()
+            }
+            canvas.drawPath(leftDrape, sidePaint)
+            canvas.drawPath(rightDrape, sidePaint)
+        }
+
+        // Layered strand texture strokes for natural sheen
+        val strandHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(
+                (55 + clinical.hairDensity * 55f).roundToInt().coerceIn(40, 120),
+                min(255, r + 48),
+                min(255, g + 42),
+                min(255, b + 36),
+            )
+            style = Paint.Style.STROKE
+            strokeWidth = (if (clinical.hairStyle == HairTransplantStyle.CURLY_TEXTURE) 3.4f else 2.2f) * unit
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.save()
+        canvas.clipPath(crownPath)
+        val strandCount = (18 + (clinical.hairDensity * 20f)).roundToInt()
+        for (i in 0..strandCount) {
+            val frac = i / strandCount.toFloat()
+            val sx = w * 0.5f - halfW + frac * (halfW * 2f)
+            val curveDir = if (clinical.hairStyle == HairTransplantStyle.HIGH_VOLUME_SIDE) 1f else (frac - 0.5f) * 1.4f
+            val strand = Path().apply {
+                moveTo(sx, topY + h * 0.01f)
+                if (clinical.hairStyle == HairTransplantStyle.CURLY_TEXTURE) {
+                    val wobble = if (i % 2 == 0) 12f * unit else -12f * unit
+                    quadTo(sx + wobble, (topY + hairlineY) * 0.5f, sx - wobble * 0.6f, hairlineY + templeDip * 0.8f)
+                } else {
+                    quadTo(sx + curveDir * 24f * unit, (topY + hairlineY) * 0.52f, sx + curveDir * 10f * unit, hairlineY + templeDip)
+                }
+            }
+            canvas.drawPath(strand, strandHighlight)
+        }
+        canvas.restore()
+
+        // Dashed hairline consultation guide arc
+        val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(210, 214, 181, 138)
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f * unit
+            pathEffect = DashPathEffect(floatArrayOf(9f * unit, 6f * unit), 0f)
+        }
+        val guidePath = Path().apply {
+            moveTo(w * 0.5f - halfW, hairlineY + templeDip)
+            quadTo(w * 0.5f, hairlineY - h * 0.012f, w * 0.5f + halfW, hairlineY + templeDip)
+        }
+        canvas.drawPath(guidePath, guidePaint)
+    }
+
+    private fun drawFacialContourOverlay(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        unit: Float,
+        clinical: ClinicalContourConfig,
+    ) {
+        val cy = h * clinical.facialCenterYRatio.coerceIn(0.22f, 0.48f)
+        val alphaBoost = (0.35f + clinical.facialIntensity * 0.65f).coerceIn(0.35f, 1.0f)
+
+        val guideStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((210 * alphaBoost).roundToInt(), 214, 181, 138)
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f * unit
+            pathEffect = DashPathEffect(floatArrayOf(8f * unit, 6f * unit), 0f)
+        }
+        val fineLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(252, 240, 216)
+            textSize = 18f * unit
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(4f * unit, 0f, 1f * unit, Color.argb(180, 0, 0, 0))
+        }
+
+        // Nose / Rhinoplasty symmetry & dorsal highlight
+        if (clinical.facialTarget == FacialContourTarget.NOSE_RHINOPLASTY ||
+            clinical.facialTarget == FacialContourTarget.FULL_FACE_HARMONY
+        ) {
+            val bridgeTop = cy - h * 0.055f
+            val tipY = cy + h * 0.015f
+            val sideOffset = w * 0.028f * (1f - clinical.facialIntensity * 0.28f)
+            val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((72 * alphaBoost).roundToInt(), 86, 58, 44)
+                style = Paint.Style.STROKE
+                strokeWidth = 6f * unit
+                strokeCap = Paint.Cap.ROUND
+            }
+            val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((125 * alphaBoost).roundToInt(), 255, 246, 232)
+                style = Paint.Style.STROKE
+                strokeWidth = 4.2f * unit
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawLine(w * 0.5f - sideOffset, bridgeTop, w * 0.5f - sideOffset * 1.15f, tipY, shadePaint)
+            canvas.drawLine(w * 0.5f + sideOffset, bridgeTop, w * 0.5f + sideOffset * 1.15f, tipY, shadePaint)
+            canvas.drawLine(w * 0.5f, bridgeTop, w * 0.5f, tipY - h * 0.008f, highlightPaint)
+            canvas.drawCircle(w * 0.5f, tipY, w * 0.022f, guideStroke)
+            canvas.drawText("بینی", w * 0.5f, bridgeTop - 10f * unit, fineLabel)
+        }
+
+        // Cheek volume / lift highlights
+        if (clinical.facialTarget == FacialContourTarget.CHEEK_FILLER ||
+            clinical.facialTarget == FacialContourTarget.FULL_FACE_HARMONY
+        ) {
+            val cheekY = cy + h * 0.005f
+            val cheekOffset = w * 0.115f
+            val cheekGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((88 * alphaBoost).roundToInt(), 248, 198, 182)
+            }
+            val cheekLiftArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((195 * alphaBoost).roundToInt(), 255, 240, 220)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.6f * unit
+            }
+            canvas.drawOval(
+                RectF(w * 0.5f - cheekOffset - w * 0.048f, cheekY - h * 0.026f, w * 0.5f - cheekOffset + w * 0.048f, cheekY + h * 0.028f),
+                cheekGlow,
+            )
+            canvas.drawOval(
+                RectF(w * 0.5f + cheekOffset - w * 0.048f, cheekY - h * 0.026f, w * 0.5f + cheekOffset + w * 0.048f, cheekY + h * 0.028f),
+                cheekGlow,
+            )
+            canvas.drawArc(
+                RectF(w * 0.5f - cheekOffset - w * 0.052f, cheekY - h * 0.032f, w * 0.5f - cheekOffset + w * 0.052f, cheekY + h * 0.022f),
+                195f, 130f, false, cheekLiftArc,
+            )
+            canvas.drawArc(
+                RectF(w * 0.5f + cheekOffset - w * 0.052f, cheekY - h * 0.032f, w * 0.5f + cheekOffset + w * 0.052f, cheekY + h * 0.022f),
+                215f, 130f, false, cheekLiftArc,
+            )
+            canvas.drawText("گونه", w * 0.5f - cheekOffset, cheekY + h * 0.048f, fineLabel)
+            canvas.drawText("گونه", w * 0.5f + cheekOffset, cheekY + h * 0.048f, fineLabel)
+        }
+
+        // Chin & Jawline contouring
+        if (clinical.facialTarget == FacialContourTarget.CHIN_JAWLINE ||
+            clinical.facialTarget == FacialContourTarget.FULL_FACE_HARMONY
+        ) {
+            val jawTopY = cy + h * 0.025f
+            val chinY = cy + h * 0.115f
+            val jawHalfW = w * (0.16f - clinical.facialIntensity * 0.015f)
+            val jawPath = Path().apply {
+                moveTo(w * 0.5f - jawHalfW, jawTopY)
+                quadTo(w * 0.5f - jawHalfW * 0.85f, chinY - h * 0.015f, w * 0.5f, chinY)
+                quadTo(w * 0.5f + jawHalfW * 0.85f, chinY - h * 0.015f, w * 0.5f + jawHalfW, jawTopY)
+            }
+            val jawShade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((95 * alphaBoost).roundToInt(), 110, 74, 54)
+                style = Paint.Style.STROKE
+                strokeWidth = 7f * unit
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawPath(jawPath, jawShade)
+            canvas.drawPath(jawPath, guideStroke)
+            canvas.drawOval(
+                RectF(w * 0.5f - w * 0.045f, chinY - h * 0.022f, w * 0.5f + w * 0.045f, chinY + h * 0.012f),
+                guideStroke,
+            )
+            canvas.drawText("چانه و خط فک", w * 0.5f, chinY + 26f * unit, fineLabel)
+        }
+    }
+
+    private fun drawClothedBodyProportionGuide(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        unit: Float,
+        clinical: ClinicalContourConfig,
+    ) {
+        val lineY = h * clinical.selectedZone.guidelineYRatio
+        val deltaRatio = (clinical.targetDeltaCm / 40f).coerceIn(-0.18f, 0.30f)
+        val halfSpanBase = when (clinical.selectedZone) {
+            ClinicalProportionZone.HIP_GLUTE_CONTOUR -> w * 0.26f
+            ClinicalProportionZone.WAIST_LINE -> w * 0.19f
+            ClinicalProportionZone.UPPER_TORSO_CONTOUR -> w * 0.23f
+            ClinicalProportionZone.SHOULDER_LINE -> w * 0.27f
+        }
+        val halfSpanTarget = (halfSpanBase * (1f + deltaRatio)).coerceIn(w * 0.14f, w * 0.39f)
+
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(166, 94, 67)
+            strokeWidth = 3.2f * unit
+        }
+        canvas.drawLine(w * 0.5f - halfSpanBase, lineY, w * 0.5f + halfSpanBase, lineY, linePaint)
+
+        val targetArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 214, 181, 138)
+            style = Paint.Style.STROKE
+            strokeWidth = 3.6f * unit
+            pathEffect = DashPathEffect(floatArrayOf(10f * unit, 6f * unit), 0f)
+        }
+        canvas.drawArc(
+            RectF(w * 0.5f - halfSpanTarget, lineY - h * 0.058f, w * 0.5f + halfSpanTarget, lineY + h * 0.058f),
+            0f,
+            360f,
+            false,
+            targetArc,
+        )
+
+        val zonePill = RectF(w * 0.16f, lineY - h * 0.105f, w * 0.84f, lineY - h * 0.068f)
+        canvas.drawRoundRect(
+            zonePill,
+            zonePill.height() / 2f,
+            zonePill.height() / 2f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 36, 26, 20) },
+        )
+        val zoneLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(252, 238, 208)
+            textSize = 18.5f * unit
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(clinical.selectedZone.labelFa, w * 0.5f, zonePill.centerY() + 6f * unit, zoneLabel)
     }
 
     private fun drawFittedCard(canvas: Canvas, bmp: Bitmap, dst: RectF, label: String, unit: Float) {
