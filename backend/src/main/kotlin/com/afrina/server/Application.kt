@@ -130,6 +130,25 @@ fun Application.afrinaModule(
 
     install(CallLogging)
 
+    intercept(io.ktor.server.application.ApplicationCallPipeline.Call) {
+        val contentLength = context.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (contentLength != null && contentLength > config.maxRequestBodyBytes) {
+            context.respond(
+                HttpStatusCode.PayloadTooLarge,
+                ApiErrorEnvelope(
+                    ok = false,
+                    requestId = UUID.randomUUID().toString().take(8),
+                    error = ApiErrorDetail(
+                        code = ServerErrorCode.VALIDATION_ERROR,
+                        message = "Request body exceeds configured limit (${config.maxRequestBodyBytes} bytes).",
+                        retryable = false,
+                    ),
+                ),
+            )
+            finish()
+        }
+    }
+
     install(CORS) {
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
@@ -256,14 +275,14 @@ fun Application.afrinaModule(
             val reqId = UUID.randomUUID().toString().take(8)
             val claims = store.verifyAccessToken(call.request.headers[HttpHeaders.Authorization].orEmpty())
             rateLimiter.checkUser(claims.sub)
-            call.respond(ApiEnvelope(requestId = reqId, data = store.listPendingApprovals()))
+            call.respond(ApiEnvelope(requestId = reqId, data = store.listPendingApprovals(claims)))
         }
 
         get("/v1/gateway/audit") {
             val reqId = UUID.randomUUID().toString().take(8)
             val claims = store.verifyAccessToken(call.request.headers[HttpHeaders.Authorization].orEmpty())
             rateLimiter.checkUser(claims.sub)
-            call.respond(ApiEnvelope(requestId = reqId, data = store.listAuditLogs()))
+            call.respond(ApiEnvelope(requestId = reqId, data = store.listAuditLogs(claims)))
         }
 
         // --- UNIVERSAL AUTHORITY & PERMISSION SYSTEM (UAPS) ---
@@ -945,9 +964,22 @@ fun Application.afrinaModule(
             )
             rateLimiter.checkUser(caller.userId)
             val body = call.receive<UnifiedProviderRequest>()
-            // Only a verified owner may authorize paid fallback explicitly
-            val safeReq = if (body.explicitOwnerPaidApproval && (caller.role != Role.OWNER || !caller.founderVerified)) {
-                body.copy(explicitOwnerPaidApproval = false, allowPaidFallback = false)
+            val approvalHeader = call.request.headers["X-Afrina-Spending-Approval-Id"]
+            // Require verified OWNER and an explicit single-use spending approval before allowing paid fallback
+            val safeReq = if (body.explicitOwnerPaidApproval || body.allowPaidFallback) {
+                if (caller.role != Role.OWNER || !caller.founderVerified || approvalHeader.isNullOrBlank()) {
+                    body.copy(explicitOwnerPaidApproval = false, allowPaidFallback = false)
+                } else {
+                    platformService.verifyAndConsumeSpendingApproval(
+                        approvalId = approvalHeader,
+                        caller = caller,
+                        capability = com.afrina.server.models.CapabilityType.TEXT_REASONING,
+                        estimatedCostUsd = null,
+                        isSensitiveData = false,
+                        jobId = "prov-$reqId",
+                    )
+                    body
+                }
             } else {
                 body
             }

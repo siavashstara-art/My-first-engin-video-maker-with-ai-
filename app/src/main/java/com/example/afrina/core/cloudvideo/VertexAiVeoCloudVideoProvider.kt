@@ -440,7 +440,22 @@ class VertexAiVeoCloudVideoProvider(
 
     internal fun resolveDownloadUrl(uri: String): String {
         val trimmed = uri.trim()
-        if (!trimmed.startsWith("gs://")) return trimmed
+        if (!trimmed.startsWith("gs://")) {
+            val parsed = java.net.URI(trimmed)
+            val scheme = parsed.scheme?.lowercase().orEmpty()
+            val host = parsed.host?.lowercase().orEmpty()
+            require(scheme == "https") {
+                "Blocked non-HTTPS video download URI: $scheme"
+            }
+            val allowedHost = host == "storage.googleapis.com" ||
+                host.endsWith(".storage.googleapis.com") ||
+                host.endsWith("-aiplatform.googleapis.com") ||
+                host == "aiplatform.googleapis.com"
+            require(allowedHost) {
+                "Untrusted video download host '$host'. Refusing to send OAuth bearer token."
+            }
+            return trimmed
+        }
         val withoutScheme = trimmed.removePrefix("gs://")
         val slashIdx = withoutScheme.indexOf('/')
         require(slashIdx > 0 && slashIdx < withoutScheme.length - 1) {

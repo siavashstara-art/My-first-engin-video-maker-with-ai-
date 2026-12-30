@@ -145,18 +145,20 @@ fun WeddingMontageStudioScreen(
         scope.launch {
             val file = runCatching {
                 withContext(Dispatchers.IO) {
-                    WeddingMontageExporter.exportMontagePng(
+                    val outFile = WeddingMontageExporter.exportMontagePng(
                         context = context,
                         config = config,
                         brideBitmap = brideBitmap,
                         groomBitmap = groomBitmap,
                     )
+                    com.example.afrina.core.media.GalleryMediaStoreExporter.savePngToGallery(context, outFile)
+                    outFile
                 }
             }.getOrNull()
             isExporting = false
             if (file != null) {
                 lastExportedFile = file
-                statusMessage = "پوستر عروس و داماد با کیفیت بالا ذخیره شد."
+                statusMessage = "پوستر عروس و داماد در گالری (Pictures/Afrina) ذخیره شد."
                 onReady(file)
             } else {
                 statusMessage = "ذخیره فایل با خطا مواجه شد؛ دوباره تلاش کنید."

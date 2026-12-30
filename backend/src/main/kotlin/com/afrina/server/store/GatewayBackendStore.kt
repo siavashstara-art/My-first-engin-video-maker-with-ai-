@@ -237,8 +237,13 @@ class GatewayBackendStore(
         if (ownerUserId != null) {
             throw AuthorizationException("Founder account is already bootstrapped.")
         }
-        val expectedSecret = config.ownerBootstrapSecret
-        if (expectedSecret != null && req.bootstrapSecret != expectedSecret) {
+        val expectedSecret = config.ownerBootstrapSecret?.takeIf { it.isNotBlank() }
+            ?: throw AuthorizationException(
+                "Owner bootstrap is disabled until AFRINA_OWNER_BOOTSTRAP_SECRET is configured.",
+            )
+        val providedBytes = req.bootstrapSecret.orEmpty().toByteArray(Charsets.UTF_8)
+        val expectedBytes = expectedSecret.toByteArray(Charsets.UTF_8)
+        if (!java.security.MessageDigest.isEqual(providedBytes, expectedBytes)) {
             throw AuthorizationException("Invalid founder bootstrap secret.")
         }
         validateEmailAndPassword(req.email, req.password)
@@ -588,11 +593,36 @@ class GatewayBackendStore(
             )
         }
 
+        val scopeGranted = if (claims.role == Role.OWNER && claims.founderVerified) {
+            true
+        } else {
+            val reqScope = request.requiredScope.trim()
+            reqScope.isNotEmpty() && claims.scopes.any { granted ->
+                granted == "*" || granted == reqScope || (granted.endsWith(":*") && reqScope.startsWith(granted.dropLast(1)))
+            }
+        }
+        if (!scopeGranted) {
+            appendAudit(
+                claims.sub,
+                claims.role.name,
+                "GATEWAY_DENIED_MISSING_SCOPE_${request.level.name}",
+                "${request.actionName}:${request.requiredScope}",
+                "DENIED",
+            )
+            return GatewayEvaluationResponse(
+                decision = "DENIED",
+                level = request.level,
+                reason = "Caller lacks required scope '${request.requiredScope}' for ${request.level.name}.",
+                verifiedActorUserId = claims.sub,
+                verifiedRole = claims.role,
+            )
+        }
+
         appendAudit(claims.sub, claims.role.name, "GATEWAY_ALLOWED_${request.level.name}", request.actionName, "GRANTED")
         return GatewayEvaluationResponse(
             decision = "ALLOWED",
             level = request.level,
-            reason = "Authorized for ${claims.role.name} (${request.level.name}).",
+            reason = "Authorized for ${claims.role.name} (${request.level.name}) with scope '${request.requiredScope}'.",
             verifiedActorUserId = claims.sub,
             verifiedRole = claims.role,
         )
@@ -630,13 +660,21 @@ class GatewayBackendStore(
         return updated
     }
 
-    fun listPendingApprovals(): List<PendingGatewayApproval> =
-        pendingApprovals.values.sortedByDescending { it.createdAtEpochMs }
-
-    fun listAuditLogs(limit: Int = 50): List<GatewayAuditRecord> =
-        synchronized(auditRecords) {
-            auditRecords.take(limit)
+    fun listPendingApprovals(claims: AccessTokenClaims): List<PendingGatewayApproval> {
+        if (!claims.founderVerified || claims.role != Role.OWNER) {
+            throw AuthorizationException("Only verified OWNER may list pending approvals.")
         }
+        return pendingApprovals.values.sortedByDescending { it.createdAtEpochMs }
+    }
+
+    fun listAuditLogs(claims: AccessTokenClaims, limit: Int = 50): List<GatewayAuditRecord> {
+        if (!claims.founderVerified || claims.role != Role.OWNER) {
+            throw AuthorizationException("Only verified OWNER may view global audit logs.")
+        }
+        return synchronized(auditRecords) {
+            auditRecords.take(limit.coerceIn(1, 500))
+        }
+    }
 
     private fun checkDatabaseConnection(): Boolean = runCatching {
         sqlite.withConnection { conn ->

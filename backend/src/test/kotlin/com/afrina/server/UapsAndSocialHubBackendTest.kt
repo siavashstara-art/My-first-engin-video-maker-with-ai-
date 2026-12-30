@@ -32,6 +32,7 @@ class UapsAndSocialHubBackendTest {
         val config = ServerConfig(
             accessTokenTtlSeconds = 300L,
             refreshTokenTtlSeconds = 3600L,
+            ownerBootstrapSecret = "test-uaps-bootstrap-secret",
         )
         val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs }, clearExistingData = true)
         application {
@@ -47,7 +48,7 @@ class UapsAndSocialHubBackendTest {
         // Bootstrap Founder (OWNER -> UAPS FOUNDER)
         val bootstrapRes = client.post("/v1/auth/bootstrap-owner") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongFounderPassword!123"}""")
+            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongFounderPassword!123","bootstrapSecret":"test-uaps-bootstrap-secret"}""")
         }
         assertEquals(HttpStatusCode.Created, bootstrapRes.status)
         val founderLogin = client.post("/v1/auth/login") {

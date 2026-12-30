@@ -394,35 +394,37 @@ class DeveloperPlatformService(
         }
         if (approvalId.isNullOrBlank()) return null
 
-        val approval = spendingApprovals[approvalId]
-            ?: throw AuthorizationException("Spending approval '$approvalId' not found.")
-        if (approval.consumedByJobId != null) {
-            throw AuthorizationException("Spending approval '$approvalId' was already consumed.")
+        synchronized(spendingApprovals) {
+            val approval = spendingApprovals[approvalId]
+                ?: throw AuthorizationException("Spending approval '$approvalId' not found.")
+            if (approval.consumedByJobId != null) {
+                throw AuthorizationException("Spending approval '$approvalId' was already consumed.")
+            }
+            if (store.nowMs() >= approval.expiresAtEpochMs) {
+                throw AuthorizationException("Spending approval '$approvalId' expired.")
+            }
+            if (approval.capability != capability) {
+                throw AuthorizationException("Approval '$approvalId' is for ${approval.capability}, not $capability.")
+            }
+            if (approval.forUserId != null && approval.forUserId != caller.userId) {
+                throw AuthorizationException("Approval '$approvalId' is bound to another user.")
+            }
+            if (approval.appId != null && approval.appId != caller.appId) {
+                throw AuthorizationException("Approval '$approvalId' is bound to another application.")
+            }
+            if (estimatedCostUsd == null && !approval.allowUnknownCost) {
+                throw AuthorizationException("Approval '$approvalId' does not allow unknown cost.")
+            }
+            if (estimatedCostUsd != null && approval.maxApprovedCostUsd != null && estimatedCostUsd > approval.maxApprovedCostUsd) {
+                throw AuthorizationException("Estimated cost $$estimatedCostUsd exceeds approved ceiling $${approval.maxApprovedCostUsd}.")
+            }
+            if (isSensitiveData && !approval.allowSensitiveData) {
+                throw AuthorizationException("Approval '$approvalId' does not authorize sensitive data transfer.")
+            }
+            val consumed = approval.copy(consumedByJobId = jobId)
+            spendingApprovals[approvalId] = consumed
+            return consumed
         }
-        if (store.nowMs() >= approval.expiresAtEpochMs) {
-            throw AuthorizationException("Spending approval '$approvalId' expired.")
-        }
-        if (approval.capability != capability) {
-            throw AuthorizationException("Approval '$approvalId' is for ${approval.capability}, not $capability.")
-        }
-        if (approval.forUserId != null && approval.forUserId != caller.userId) {
-            throw AuthorizationException("Approval '$approvalId' is bound to another user.")
-        }
-        if (approval.appId != null && approval.appId != caller.appId) {
-            throw AuthorizationException("Approval '$approvalId' is bound to another application.")
-        }
-        if (estimatedCostUsd == null && !approval.allowUnknownCost) {
-            throw AuthorizationException("Approval '$approvalId' does not allow unknown cost.")
-        }
-        if (estimatedCostUsd != null && approval.maxApprovedCostUsd != null && estimatedCostUsd > approval.maxApprovedCostUsd) {
-            throw AuthorizationException("Estimated cost $$estimatedCostUsd exceeds approved ceiling $${approval.maxApprovedCostUsd}.")
-        }
-        if (isSensitiveData && !approval.allowSensitiveData) {
-            throw AuthorizationException("Approval '$approvalId' does not authorize sensitive data transfer.")
-        }
-        val consumed = approval.copy(consumedByJobId = jobId)
-        spendingApprovals[approvalId] = consumed
-        return consumed
     }
 
     fun consumeQuotaAndAuthorizeApp(caller: CallerIdentity, capability: CapabilityType): ApplicationSummary {

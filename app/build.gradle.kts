@@ -29,10 +29,15 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       val kFile = file(keystorePath)
       if (kFile.exists()) {
-        storeFile = kFile
-        storePassword = System.getenv("STORE_PASSWORD") ?: "android"
-        keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("KEY_ALIAS") ?: "upload"
-        keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD") ?: "android"
+        val envStorePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val envKeyAlias = (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("KEY_ALIAS"))?.takeIf { it.isNotBlank() }
+        val envKeyPassword = (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD"))?.takeIf { it.isNotBlank() }
+        if (envStorePassword != null && envKeyAlias != null && envKeyPassword != null) {
+          storeFile = kFile
+          storePassword = envStorePassword
+          keyAlias = envKeyAlias
+          keyPassword = envKeyPassword
+        }
       }
     }
     create("debugConfig") {

@@ -67,6 +67,7 @@ class DatabaseRestartSurvivalTest {
         val config = ServerConfig(
             jdbcUrl = "jdbc:sqlite:${dbFile.absolutePath}",
             tokenSigningSecret = "test-secret-key-must-be-at-least-32-bytes-long!".toByteArray(),
+            ownerBootstrapSecret = "master-secret",
             accessTokenTtlSeconds = 3600,
             refreshTokenTtlSeconds = 86400,
         )
@@ -242,11 +243,11 @@ class DatabaseRestartSurvivalTest {
             assertEquals("New Episode", loadedContent!!.title)
 
             // Verify pending approval persisted
-            val approvals = store2.listPendingApprovals()
+            val approvals = store2.listPendingApprovals(ownerClaims2)
             assertTrue(approvals.any { it.approvalId == approvalId1 && it.status == "PENDING" })
 
             // Verify audit records persisted
-            val audits = store2.listAuditLogs()
+            val audits = store2.listAuditLogs(ownerClaims2)
             assertTrue(audits.isNotEmpty())
 
             // ---------------------------------------------------------------------
@@ -277,7 +278,7 @@ class DatabaseRestartSurvivalTest {
             val ownerClaims3 = store3.verifyAccessToken(ownerRelogin.accessToken)
 
             // Verify pending approval mutation survived
-            val approvals = store3.listPendingApprovals()
+            val approvals = store3.listPendingApprovals(ownerClaims3)
             val resolvedAppr = approvals.firstOrNull { it.approvalId == approvalId1 }
             assertNotNull(resolvedAppr)
             assertEquals("APPROVED", resolvedAppr!!.status)

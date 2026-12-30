@@ -36,6 +36,7 @@ class FounderGatewayBackendTest {
         val config = ServerConfig(
             accessTokenTtlSeconds = 120L,
             refreshTokenTtlSeconds = 3600L,
+            ownerBootstrapSecret = "test-founder-bootstrap-secret",
         )
         val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs }, clearExistingData = true)
         application {
@@ -49,17 +50,24 @@ class FounderGatewayBackendTest {
         assertEquals(HttpStatusCode.OK, healthRes.status)
         assertTrue(healthRes.bodyAsText().contains("AWAITING_FOUNDER_BOOTSTRAP"))
 
-        // 2. Bootstrap founder once
+        // 2a. Bootstrap without secret is strictly rejected (fail-closed)
+        val missingSecretRes = client.post("/v1/auth/bootstrap-owner") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"email":"attacker@afrina.dev","displayName":"Attacker","password":"AttackerPassword!123"}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, missingSecretRes.status)
+
+        // 2b. Bootstrap founder once with valid secret
         val bootstrapRes = client.post("/v1/auth/bootstrap-owner") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongFounderPassword!123"}""")
+            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongFounderPassword!123","bootstrapSecret":"test-founder-bootstrap-secret"}""")
         }
         assertEquals(HttpStatusCode.Created, bootstrapRes.status)
 
         // Second bootstrap attempt is rejected
         val secondBootstrap = client.post("/v1/auth/bootstrap-owner") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"attacker@afrina.dev","displayName":"Attacker","password":"AttackerPassword!123"}""")
+            setBody("""{"email":"attacker@afrina.dev","displayName":"Attacker","password":"AttackerPassword!123","bootstrapSecret":"test-founder-bootstrap-secret"}""")
         }
         assertEquals(HttpStatusCode.Forbidden, secondBootstrap.status)
 
@@ -95,6 +103,25 @@ class FounderGatewayBackendTest {
         val guestDecision = json.parseToJsonElement(guestLevel3Attempt.bodyAsText()).jsonObject["data"]!!
             .jsonObject["decision"]!!.jsonPrimitive.content
         assertEquals("DENIED", guestDecision)
+
+        // Standard USER without engineering scope is DENIED on Level 2 and forbidden from global audit/approvals
+        val guestLevel2Attempt = client.post("/v1/gateway/evaluate") {
+            header(HttpHeaders.Authorization, "Bearer $guestToken")
+            contentType(ContentType.Application.Json)
+            setBody("""{"actionName":"repo.write_patch","targetResource":"main","level":"LEVEL_2_CONTROLLED_ENGINEERING","requiredScope":"engineering:write"}""")
+        }
+        assertEquals(HttpStatusCode.OK, guestLevel2Attempt.status)
+        val guestLevel2Decision = json.parseToJsonElement(guestLevel2Attempt.bodyAsText()).jsonObject["data"]!!
+            .jsonObject["decision"]!!.jsonPrimitive.content
+        assertEquals("DENIED", guestLevel2Decision)
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            client.get("/v1/gateway/approvals") { header(HttpHeaders.Authorization, "Bearer $guestToken") }.status,
+        )
+        assertEquals(
+            HttpStatusCode.Forbidden,
+            client.get("/v1/gateway/audit") { header(HttpHeaders.Authorization, "Bearer $guestToken") }.status,
+        )
 
         // 5. Founder Level 3 triggers AWAITING_FOUNDER_APPROVAL -> Approve -> Single-use execution ALLOWED
         val level3ProposalRes = client.post("/v1/gateway/evaluate") {

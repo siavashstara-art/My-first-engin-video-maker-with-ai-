@@ -189,7 +189,9 @@ fun BeautySalonStudioScreen(
                         1 -> "salon_before_after"
                         else -> "clinical_guide"
                     }
-                    BeautySalonImageProcessor.exportPng(context, bmp, prefix)
+                    val exported = BeautySalonImageProcessor.exportPng(context, bmp, prefix)
+                    com.example.afrina.core.media.GalleryMediaStoreExporter.savePngToGallery(context, exported)
+                    exported
                 }
             }.getOrNull()
             isExporting = false
@@ -197,7 +199,7 @@ fun BeautySalonStudioScreen(
                 statusMessage = "خطا در ذخیره فایل؛ دوباره تلاش کنید."
                 return@launch
             }
-            statusMessage = "فایل PNG با موفقیت ذخیره شد."
+            statusMessage = "تصویر با موفقیت در گالری (Pictures/Afrina) ذخیره شد."
             if (targetPackage != null) {
                 val caption = "${headerConfig.businessName} — ${headerConfig.tagline}\n${headerConfig.contactOrInstagram}"
                 val intent = BeautySalonImageProcessor.createShareIntent(

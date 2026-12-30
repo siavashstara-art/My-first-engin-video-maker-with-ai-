@@ -37,7 +37,8 @@ signing.properties
 
 # Generated CI / local runtime secrets & databases
 app/src/main/res/values/ci_secrets.xml
-data/
+/data/
+/backend/data/
 *.db
 *.db-wal
 *.db-shm

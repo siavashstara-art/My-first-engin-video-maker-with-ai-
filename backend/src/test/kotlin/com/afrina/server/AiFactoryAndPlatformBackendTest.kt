@@ -67,6 +67,7 @@ class AiFactoryAndPlatformBackendTest {
             userRateLimitPerMinute = 100,
             appRateLimitPerMinute = 5,
             endpointRateLimitPerMinute = 100,
+            ownerBootstrapSecret = "test-factory-bootstrap-secret",
         )
         val store = GatewayBackendStore(config = config, clockEpochMs = { fakeClockMs }, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(
@@ -96,7 +97,7 @@ class AiFactoryAndPlatformBackendTest {
             HttpStatusCode.Created,
             client.post("/v1/auth/bootstrap-owner") {
                 contentType(ContentType.Application.Json)
-                setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123"}""")
+                setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123","bootstrapSecret":"test-factory-bootstrap-secret"}""")
             }.status,
         )
         val founderLogin = client.post("/v1/auth/login") {
@@ -314,6 +315,7 @@ class AiFactoryAndPlatformBackendTest {
         val config = ServerConfig(
             geminiApiKey = "", // Missing key!
             localStorageDir = storageDir,
+            ownerBootstrapSecret = "test-factory-bootstrap-secret",
         )
         val store = GatewayBackendStore(config = config, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(100, 100, 100, 100)
@@ -327,7 +329,7 @@ class AiFactoryAndPlatformBackendTest {
 
         client.post("/v1/auth/bootstrap-owner") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123"}""")
+            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123","bootstrapSecret":"test-factory-bootstrap-secret"}""")
         }
         val founderLogin = client.post("/v1/auth/login") {
             contentType(ContentType.Application.Json)
@@ -359,6 +361,7 @@ class AiFactoryAndPlatformBackendTest {
         val config = ServerConfig(
             geminiApiKey = "test-gemini-upstream-key",
             localStorageDir = storageDir,
+            ownerBootstrapSecret = "test-factory-bootstrap-secret",
         )
         val store = GatewayBackendStore(config = config, clearExistingData = true)
         val rateLimiter = MultiDimensionRateLimiter(100, 100, 100, 100)
@@ -373,7 +376,7 @@ class AiFactoryAndPlatformBackendTest {
         // Bootstrap Founder (FOUNDER_MASTER, 18+)
         client.post("/v1/auth/bootstrap-owner") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123"}""")
+            setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"FounderStrongPassword!123","bootstrapSecret":"test-factory-bootstrap-secret"}""")
         }
         val founderLogin = client.post("/v1/auth/login") {
             contentType(ContentType.Application.Json)

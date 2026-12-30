@@ -96,7 +96,11 @@ class TelegramAndMultiProviderBackendTest {
         testApplication {
             val fakeSecret = "test-webhook-secret-xyz"
             val fakeToken = "123456789:TEST_TOKEN_NEVER_LOG_ABCDEFGHIJK"
-            val config = ServerConfig(accessTokenTtlSeconds = 300L, refreshTokenTtlSeconds = 3600L)
+            val config = ServerConfig(
+                accessTokenTtlSeconds = 300L,
+                refreshTokenTtlSeconds = 3600L,
+                ownerBootstrapSecret = "test-tg-bootstrap-secret",
+            )
             val store = GatewayBackendStore(config = config, clearExistingData = true)
             val rateLimiter = MultiDimensionRateLimiter(
                 ipLimitPerMinute = 100,
@@ -188,7 +192,7 @@ class TelegramAndMultiProviderBackendTest {
             // 8. Owner-only status endpoint enforces token & hides secret
             val boot = client.post("/v1/auth/bootstrap-owner") {
                 contentType(ContentType.Application.Json)
-                setBody("""{"email":"owner@afrina.dev","displayName":"Owner","password":"StrongPassword!123"}""")
+                setBody("""{"email":"owner@afrina.dev","displayName":"Owner","password":"StrongPassword!123","bootstrapSecret":"test-tg-bootstrap-secret"}""")
             }
             assertEquals(HttpStatusCode.Created, boot.status)
             val login = client.post("/v1/auth/login") {
@@ -388,7 +392,10 @@ class TelegramAndMultiProviderBackendTest {
     @Test
     fun `external apps like SalonYar and FaceGuard can register, get API keys, inspect catalog, and call AI endpoints`() =
         testApplication {
-            val config = ServerConfig(geminiApiKey = "test-gemini-key")
+            val config = ServerConfig(
+                geminiApiKey = "test-gemini-key",
+                ownerBootstrapSecret = "test-tg-bootstrap-secret",
+            )
             val store = GatewayBackendStore(config = config, clearExistingData = true)
             val rateLimiter = MultiDimensionRateLimiter(200, 200, 200, 200)
             val platformService = DeveloperPlatformService(config, store, rateLimiter)
@@ -414,7 +421,7 @@ class TelegramAndMultiProviderBackendTest {
             // Bootstrap owner and login
             client.post("/v1/auth/bootstrap-owner") {
                 contentType(ContentType.Application.Json)
-                setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongPassword!123"}""")
+                setBody("""{"email":"founder@afrina.dev","displayName":"Founder","password":"StrongPassword!123","bootstrapSecret":"test-tg-bootstrap-secret"}""")
             }
             val login = client.post("/v1/auth/login") {
                 contentType(ContentType.Application.Json)
