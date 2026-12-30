@@ -114,8 +114,8 @@ class AfrinaDatabaseMigrationTest {
             cursor.use {
                 while (it.moveToNext()) tables.add(it.getString(0))
             }
-            assertTrue("shared_memory_entries must exist after migration", "shared_memory_entries" in tables)
-            assertTrue("persona_identity_configs must exist after migration", "persona_identity_configs" in tables)
+            assertTrue("shared_memories must exist after migration", "shared_memories" in tables)
+            assertTrue("persona_identities must exist after migration", "persona_identities" in tables)
             assertTrue("adaptive_snapshots must exist after migration", "adaptive_snapshots" in tables)
         } finally {
             migrated.close()

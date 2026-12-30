@@ -185,6 +185,9 @@ interface VideoCompositionJobDao {
 
     @Upsert
     suspend fun upsert(item: VideoCompositionJobEntity)
+
+    @Query("DELETE FROM video_composition_jobs WHERE jobId = :jobId")
+    suspend fun deleteById(jobId: String)
 }
 
 @Dao
@@ -197,6 +200,9 @@ interface ImageGenerationJobDao {
 
     @Upsert
     suspend fun upsert(item: ImageGenerationJobEntity)
+
+    @Query("DELETE FROM image_generation_jobs WHERE jobId = :jobId")
+    suspend fun deleteById(jobId: String)
 }
 
 @Dao
@@ -206,6 +212,9 @@ interface CloudVideoGenerationJobDao {
 
     @Upsert
     suspend fun upsert(item: CloudVideoGenerationJobEntity)
+
+    @Query("DELETE FROM cloud_video_generation_jobs WHERE jobId = :jobId")
+    suspend fun deleteById(jobId: String)
 }
 
 @Dao

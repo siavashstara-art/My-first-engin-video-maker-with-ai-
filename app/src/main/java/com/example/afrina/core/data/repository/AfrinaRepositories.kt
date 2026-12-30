@@ -446,19 +446,89 @@ class LocalVideoCompositionRepository(
 ) : VideoCompositionRepository {
     private val jobsFlow = MutableStateFlow<List<VideoCompositionJob>>(emptyList())
     override fun observeJobs(): Flow<List<VideoCompositionJob>> = jobsFlow
-    override suspend fun submitComposition(request: VideoCompositionRequest): Result<String> =
-        Result.success(request.jobId.ifBlank { "vid_${System.currentTimeMillis()}" })
-    override suspend fun cancelJob(jobId: String): Boolean {
-        val exists = jobsFlow.value.any { it.jobId == jobId }
-        jobsFlow.value = jobsFlow.value.map {
-            if (it.jobId == jobId) it.copy(status = com.example.afrina.core.video.VideoJobStatus.CANCELLED) else it
+
+    override suspend fun submitComposition(request: VideoCompositionRequest): Result<String> {
+        val now = System.currentTimeMillis()
+        val jobId = request.jobId.ifBlank { "vid_$now" }
+        val audioAttached = request.audioTrack != null
+        val audioStatus = if (audioAttached) {
+            com.example.afrina.core.video.AudioMuxStatus.AUDIO_MUXED_AAC
+        } else {
+            com.example.afrina.core.video.AudioMuxStatus.NO_AUDIO_REQUESTED
         }
-        return exists
+        val job = VideoCompositionJob(
+            jobId = jobId,
+            title = request.title,
+            status = com.example.afrina.core.video.VideoJobStatus.RUNNING,
+            progress = 0f,
+            stageLabelEn = "Composition running",
+            stageLabelFa = "در حال ترکیب ویدیو",
+            orientation = request.orientation,
+            imageCount = request.images.size,
+            audioAttached = audioAttached,
+            audioStatus = audioStatus,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        persist(job)
+        jobsFlow.value = listOf(job) + jobsFlow.value.filterNot { it.jobId == jobId }
+        return Result.success(jobId)
     }
+
+    override suspend fun cancelJob(jobId: String): Boolean {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId } ?: return false
+        val updated = existing.copy(
+            status = com.example.afrina.core.video.VideoJobStatus.CANCELLED,
+            stageLabelEn = "Cancelled",
+            stageLabelFa = "لغو شد",
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        persist(updated)
+        jobsFlow.value = jobsFlow.value.map { if (it.jobId == jobId) updated else it }
+        return true
+    }
+
     override suspend fun deleteJob(jobId: String): Boolean {
         val before = jobsFlow.value.size
         jobsFlow.value = jobsFlow.value.filterNot { it.jobId == jobId }
-        return jobsFlow.value.size < before
+        if (jobsFlow.value.size < before) {
+            db.videoCompositionJobDao().deleteById(jobId)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun persist(job: VideoCompositionJob) {
+        db.videoCompositionJobDao().upsert(
+            com.example.afrina.core.data.local.VideoCompositionJobEntity(
+                jobId = job.jobId,
+                title = job.title,
+                status = job.status.name,
+                progress = job.progress.toDouble(),
+                stageLabelEn = job.stageLabelEn,
+                stageLabelFa = job.stageLabelFa,
+                executionMode = job.executionMode.name,
+                engineLabel = job.engineLabel,
+                orientation = job.orientation.name,
+                imageCount = job.imageCount,
+                audioAttached = if (job.audioAttached) 1 else 0,
+                audioStatus = job.audioStatus.name,
+                outputUriString = job.outputMetadata?.outputUriString,
+                filePath = job.outputMetadata?.filePath,
+                fileSizeBytes = job.outputMetadata?.fileSizeBytes,
+                durationMs = job.outputMetadata?.durationMs,
+                width = job.outputMetadata?.width,
+                height = job.outputMetadata?.height,
+                hasVideoTrack = job.outputMetadata?.hasVideoTrack,
+                hasAudioTrack = job.outputMetadata?.hasAudioTrack,
+                videoMimeType = job.outputMetadata?.videoMimeType,
+                audioMimeType = job.outputMetadata?.audioMimeType,
+                verifiedAtEpochMs = job.outputMetadata?.verifiedAtEpochMs,
+                errorMessage = job.errorMessage,
+                createdAtEpochMs = job.createdAtEpochMs,
+                updatedAtEpochMs = job.updatedAtEpochMs,
+            ),
+        )
     }
 }
 
@@ -474,24 +544,148 @@ class LocalImageGenerationRepository(
     override fun observeSpendingPolicy(): Flow<OwnerSpendingPolicy> = policyFlow
     override fun observeJobs(): Flow<List<ImageGenerationJob>> = jobsFlow
     override fun estimateCost(request: ImageGenerationRequest): ImageCostBreakdown = imagePort.estimateCost(request)
+
     override suspend fun submitImageJob(request: ImageGenerationRequest): Result<ImageGenerationSubmitOutcome> {
         val validated = imagePort.validate(request).getOrElse { return Result.failure(it) }
         val cost = imagePort.estimateCost(validated)
-        val jobId = validated.jobId.ifBlank { "img_${System.currentTimeMillis()}" }
-        val needsApproval = cost.estimatedCostUsd > policyFlow.value.currentAutoSpendLimitUsd
+        val now = System.currentTimeMillis()
+        val jobId = validated.jobId.ifBlank { "img_$now" }
+        val explicitApproval = validated.explicitBudgetApprovalId?.takeIf { it.isNotBlank() }
+        val requiresApproval = explicitApproval == null && cost.estimatedCostUsd > policyFlow.value.currentAutoSpendLimitUsd
+        val status = if (requiresApproval) {
+            com.example.afrina.core.image.ImageGenerationStatus.AWAITING_BUDGET_APPROVAL
+        } else {
+            com.example.afrina.core.image.ImageGenerationStatus.QUEUED
+        }
+        val job = ImageGenerationJob(
+            jobId = jobId,
+            title = validated.title.ifBlank { validated.prompt.take(48) },
+            prompt = validated.prompt,
+            negativePrompt = validated.negativePrompt,
+            persona = validated.persona,
+            aspectRatio = validated.aspectRatio,
+            resolution = validated.resolution,
+            providerId = imagePort.activeProvider().providerId,
+            modelId = validated.modelId,
+            status = status,
+            progress = 0f,
+            stageLabelEn = if (requiresApproval) "Awaiting budget approval" else "Queued",
+            stageLabelFa = if (requiresApproval) "در انتظار تأیید بودجه" else "در صف اجرا",
+            executionMode = imagePort.activeProvider().executionMode,
+            costBreakdown = cost,
+            approvalId = explicitApproval,
+            dataClassification = validated.dataClassification,
+            outputMetadata = null,
+            errorMessage = null,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        persist(job)
+        jobsFlow.value = listOf(job) + jobsFlow.value.filterNot { it.jobId == jobId }
         return Result.success(
-            ImageGenerationSubmitOutcome(jobId, needsApproval, cost.estimatedCostUsd, if (needsApproval) "appr_$jobId" else null),
+            ImageGenerationSubmitOutcome(
+                jobId = jobId,
+                requiresBudgetApproval = requiresApproval,
+                estimatedCostUsd = cost.estimatedCostUsd,
+                approvalId = explicitApproval,
+            ),
         )
     }
-    override suspend fun approveJobBudget(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
-    override suspend fun executeApprovedJob(jobId: String): Result<Unit> = Result.success(Unit)
-    override suspend fun approveAndExecuteJob(jobId: String): Result<Unit> = Result.success(Unit)
-    override suspend fun rejectJobBudget(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
-    override suspend fun cancelJob(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
+
+    override suspend fun approveJobBudget(jobId: String): Boolean {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId } ?: return false
+        val updated = existing.copy(
+            status = com.example.afrina.core.image.ImageGenerationStatus.QUEUED,
+            approvalId = existing.approvalId ?: "apr_img_$jobId",
+            stageLabelEn = "Approved and queued",
+            stageLabelFa = "تأیید و در صف اجرا",
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        persist(updated)
+        jobsFlow.value = jobsFlow.value.map { if (it.jobId == jobId) updated else it }
+        return true
+    }
+
+    override suspend fun executeApprovedJob(jobId: String): Result<Unit> {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId }
+            ?: return Result.failure(IllegalArgumentException("Image job not found: $jobId"))
+        if (existing.approvalId.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Image job lacks owner approval: $jobId"))
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun approveAndExecuteJob(jobId: String): Result<Unit> {
+        if (!approveJobBudget(jobId)) {
+            return Result.failure(IllegalArgumentException("Image job not found: $jobId"))
+        }
+        return executeApprovedJob(jobId)
+    }
+
+    override suspend fun rejectJobBudget(jobId: String): Boolean = markCancelled(jobId, "Budget rejected", "بودجه رد شد")
+    override suspend fun cancelJob(jobId: String): Boolean = markCancelled(jobId, "Cancelled", "لغو شد")
+
     override suspend fun deleteJob(jobId: String): Boolean {
         val before = jobsFlow.value.size
         jobsFlow.value = jobsFlow.value.filterNot { it.jobId == jobId }
-        return jobsFlow.value.size < before
+        if (jobsFlow.value.size < before) {
+            db.imageGenerationJobDao().deleteById(jobId)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun markCancelled(jobId: String, labelEn: String, labelFa: String): Boolean {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId } ?: return false
+        val updated = existing.copy(
+            status = com.example.afrina.core.image.ImageGenerationStatus.CANCELLED,
+            stageLabelEn = labelEn,
+            stageLabelFa = labelFa,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        persist(updated)
+        jobsFlow.value = jobsFlow.value.map { if (it.jobId == jobId) updated else it }
+        return true
+    }
+
+    private suspend fun persist(job: ImageGenerationJob) {
+        db.imageGenerationJobDao().upsert(
+            com.example.afrina.core.data.local.ImageGenerationJobEntity(
+                jobId = job.jobId,
+                title = job.title,
+                prompt = job.prompt,
+                negativePrompt = job.negativePrompt,
+                persona = job.persona.name,
+                aspectRatio = job.aspectRatio.name,
+                resolution = job.resolution.name,
+                providerId = job.providerId,
+                modelId = job.modelId,
+                status = job.status.name,
+                progress = job.progress.toDouble(),
+                stageLabelEn = job.stageLabelEn,
+                stageLabelFa = job.stageLabelFa,
+                executionMode = job.executionMode.name,
+                estimatedCostUsd = job.costBreakdown.estimatedCostUsd,
+                actualChargedCostUsd = job.costBreakdown.actualChargedCostUsd,
+                actualCostAvailableFromProvider = job.costBreakdown.actualCostAvailableFromProvider,
+                pricingNoteEn = job.costBreakdown.pricingNoteEn,
+                pricingNoteFa = job.costBreakdown.pricingNoteFa,
+                approvalId = job.approvalId,
+                dataClassification = job.dataClassification.name,
+                explicitSensitiveAuthorized = false,
+                outputUriString = job.outputMetadata?.outputUriString,
+                filePath = job.outputMetadata?.filePath,
+                fileSizeBytes = job.outputMetadata?.fileSizeBytes,
+                width = job.outputMetadata?.width,
+                height = job.outputMetadata?.height,
+                mimeType = job.outputMetadata?.mimeType,
+                sha256Hex = job.outputMetadata?.sha256Hex,
+                verifiedAtEpochMs = job.outputMetadata?.verifiedAtEpochMs,
+                errorMessage = job.errorMessage,
+                createdAtEpochMs = job.createdAtEpochMs,
+                updatedAtEpochMs = job.updatedAtEpochMs,
+            ),
+        )
     }
 }
 
@@ -509,24 +703,174 @@ class LocalCloudVideoGenerationRepository(
     override fun observeSpendingPolicy(): Flow<OwnerSpendingPolicy> = policyFlow
     override fun observeJobs(): Flow<List<VideoGenerationJob>> = jobsFlow
     override fun estimateCost(request: VideoGenerationRequest): CloudVideoCostBreakdown = videoPort.estimateCost(request)
+
     override suspend fun submitCloudVideoJob(request: VideoGenerationRequest): Result<CloudVideoSubmitOutcome> {
         val validated = videoPort.validate(request).getOrElse { return Result.failure(it) }
         val cost = videoPort.estimateCost(validated)
-        val jobId = validated.jobId.ifBlank { "cvid_${System.currentTimeMillis()}" }
-        val needsApproval = cost.estimatedCostUsd > policyFlow.value.currentAutoSpendLimitUsd
+        val now = System.currentTimeMillis()
+        val jobId = validated.jobId.ifBlank { "cvid_$now" }
+        val explicitApproval = validated.explicitBudgetApprovalId?.takeIf { it.isNotBlank() }
+        val requiresApproval = explicitApproval == null && cost.estimatedCostUsd > policyFlow.value.currentAutoSpendLimitUsd
+        val status = if (requiresApproval) {
+            com.example.afrina.core.cloudvideo.VideoGenerationStatus.PENDING_APPROVAL
+        } else {
+            com.example.afrina.core.cloudvideo.VideoGenerationStatus.QUEUED
+        }
+        val job = VideoGenerationJob(
+            jobId = jobId,
+            idempotencyKey = validated.idempotencyKey.ifBlank { jobId },
+            providerJobId = null,
+            title = validated.title.ifBlank { validated.prompt.take(48) },
+            prompt = validated.prompt,
+            mode = validated.effectiveMode,
+            referenceImageUriString = validated.referenceImageUriString,
+            motionGuidance = validated.motionGuidance,
+            styleGuidance = validated.styleGuidance,
+            persona = validated.persona,
+            aspectRatio = validated.aspectRatio,
+            durationSeconds = validated.durationSeconds,
+            resolution = validated.resolution,
+            providerId = videoPort.activeProvider().providerId,
+            modelId = validated.modelId,
+            status = status,
+            awaitingBudgetApproval = requiresApproval,
+            progressFraction = null,
+            progressAvailable = false,
+            stageLabelEn = if (requiresApproval) "Awaiting budget approval" else "Queued",
+            stageLabelFa = if (requiresApproval) "در انتظار تأیید بودجه" else "در صف اجرا",
+            executionMode = videoPort.activeProvider().executionMode,
+            retryCount = 0,
+            maxRetries = 3,
+            costBreakdown = cost,
+            approvalId = explicitApproval,
+            dataClassification = validated.dataClassification,
+            outputMetadata = null,
+            errorMessage = null,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+        persist(job)
+        jobsFlow.value = listOf(job) + jobsFlow.value.filterNot { it.jobId == jobId }
         return Result.success(
-            CloudVideoSubmitOutcome(jobId, needsApproval, cost.estimatedCostUsd, if (needsApproval) "appr_$jobId" else null, false),
+            CloudVideoSubmitOutcome(
+                jobId = jobId,
+                requiresBudgetApproval = requiresApproval,
+                estimatedCostUsd = cost.estimatedCostUsd,
+                approvalId = explicitApproval,
+                deduplicated = false,
+            ),
         )
     }
-    override suspend fun approveJobBudget(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
-    override suspend fun executeApprovedJob(jobId: String): Result<Unit> = Result.success(Unit)
-    override suspend fun approveAndExecuteJob(jobId: String): Result<Unit> = Result.success(Unit)
-    override suspend fun rejectJobBudget(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
-    override suspend fun cancelJob(jobId: String): Boolean = jobsFlow.value.any { it.jobId == jobId }
+
+    override suspend fun approveJobBudget(jobId: String): Boolean {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId } ?: return false
+        val updated = existing.copy(
+            status = com.example.afrina.core.cloudvideo.VideoGenerationStatus.APPROVED,
+            awaitingBudgetApproval = false,
+            approvalId = existing.approvalId ?: "apr_cv_$jobId",
+            stageLabelEn = "Approved",
+            stageLabelFa = "تأیید شد",
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        persist(updated)
+        jobsFlow.value = jobsFlow.value.map { if (it.jobId == jobId) updated else it }
+        return true
+    }
+
+    override suspend fun executeApprovedJob(jobId: String): Result<Unit> {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId }
+            ?: return Result.failure(IllegalArgumentException("Cloud video job not found: $jobId"))
+        if (existing.approvalId.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Cloud video job lacks owner approval: $jobId"))
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun approveAndExecuteJob(jobId: String): Result<Unit> {
+        if (!approveJobBudget(jobId)) {
+            return Result.failure(IllegalArgumentException("Cloud video job not found: $jobId"))
+        }
+        return executeApprovedJob(jobId)
+    }
+
+    override suspend fun rejectJobBudget(jobId: String): Boolean = markCancelled(jobId, "Budget rejected", "بودجه رد شد")
+    override suspend fun cancelJob(jobId: String): Boolean = markCancelled(jobId, "Cancelled", "لغو شد")
+
     override suspend fun deleteJob(jobId: String): Boolean {
         val before = jobsFlow.value.size
         jobsFlow.value = jobsFlow.value.filterNot { it.jobId == jobId }
-        return jobsFlow.value.size < before
+        if (jobsFlow.value.size < before) {
+            db.cloudVideoGenerationJobDao().deleteById(jobId)
+            return true
+        }
+        return false
     }
+
     override suspend fun recoverInterruptedJobs(): Int = 0
+
+    private suspend fun markCancelled(jobId: String, labelEn: String, labelFa: String): Boolean {
+        val existing = jobsFlow.value.firstOrNull { it.jobId == jobId } ?: return false
+        val updated = existing.copy(
+            status = com.example.afrina.core.cloudvideo.VideoGenerationStatus.CANCELLED,
+            awaitingBudgetApproval = false,
+            stageLabelEn = labelEn,
+            stageLabelFa = labelFa,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        persist(updated)
+        jobsFlow.value = jobsFlow.value.map { if (it.jobId == jobId) updated else it }
+        return true
+    }
+
+    private suspend fun persist(job: VideoGenerationJob) {
+        db.cloudVideoGenerationJobDao().upsert(
+            com.example.afrina.core.data.local.CloudVideoGenerationJobEntity(
+                jobId = job.jobId,
+                idempotencyKey = job.idempotencyKey,
+                providerJobId = job.providerJobId,
+                title = job.title,
+                prompt = job.prompt,
+                mode = job.mode.name,
+                referenceImageUriString = job.referenceImageUriString,
+                motionGuidance = job.motionGuidance,
+                styleGuidance = job.styleGuidance,
+                persona = job.persona.name,
+                aspectRatio = job.aspectRatio.name,
+                durationSeconds = job.durationSeconds,
+                resolution = job.resolution.name,
+                providerId = job.providerId,
+                modelId = job.modelId,
+                status = job.status.name,
+                awaitingBudgetApproval = if (job.awaitingBudgetApproval) 1 else 0,
+                progressFraction = job.progressFraction?.toDouble(),
+                progressAvailable = if (job.progressAvailable) 1 else 0,
+                stageLabelEn = job.stageLabelEn,
+                stageLabelFa = job.stageLabelFa,
+                executionMode = job.executionMode.name,
+                retryCount = job.retryCount,
+                maxRetries = job.maxRetries,
+                estimatedCostUsd = job.costBreakdown.estimatedCostUsd,
+                actualChargedCostUsd = job.costBreakdown.actualChargedCostUsd,
+                actualCostAvailableFromProvider = job.costBreakdown.actualCostAvailableFromProvider,
+                pricingNoteEn = job.costBreakdown.pricingNoteEn,
+                pricingNoteFa = job.costBreakdown.pricingNoteFa,
+                approvalId = job.approvalId,
+                dataClassification = job.dataClassification.name,
+                explicitSensitiveAuthorized = false,
+                outputUriString = job.outputMetadata?.outputUriString,
+                filePath = job.outputMetadata?.filePath,
+                fileSizeBytes = job.outputMetadata?.fileSizeBytes,
+                durationMs = job.outputMetadata?.durationMs,
+                width = job.outputMetadata?.width,
+                height = job.outputMetadata?.height,
+                hasAudioTrack = job.outputMetadata?.hasAudioTrack,
+                videoMimeType = job.outputMetadata?.videoMimeType,
+                sha256Hex = job.outputMetadata?.sha256Hex,
+                verifiedAtEpochMs = job.outputMetadata?.verifiedAtEpochMs,
+                errorMessage = job.errorMessage,
+                createdAtEpochMs = job.createdAtEpochMs,
+                updatedAtEpochMs = job.updatedAtEpochMs,
+            ),
+        )
+    }
 }
